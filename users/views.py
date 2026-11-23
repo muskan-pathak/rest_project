@@ -12,9 +12,9 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
-from .models import User, Client, Project, ProjectAttachment, Profile,ProjectTask,TaskComment
+from .models import User, Client, Project, ProjectAttachment, Profile,ProjectTask,TaskComment,ProjectType,ProjectStatus,TaskStatus
 from .serializers import (UserSerializer,ClientSerializer,LoginSerializer,SendOTPSerializer,VerifyOTPSerializer,
-ForgotPasswordSerializer,ResetPasswordSerializer,ProjectSerializer,ProjectAttachmentSerializer,ProfileSerializer,ProjectTaskSerializer,TaskCommentSerializer)
+ForgotPasswordSerializer,ResetPasswordSerializer,ProjectSerializer,ProjectAttachmentSerializer,ProfileSerializer,ProjectTaskSerializer,TaskCommentSerializer,ProjectTypeSerializer,ProjectStatusSerializer,TaskStatusSerializer)
 from .utils import validate_user_otp, send_limited_otp
 import logging
 
@@ -1376,13 +1376,136 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
             status=status.HTTP_200_OK
         )
 
+class ProjectTypeListCreateView(generics.ListCreateAPIView):
+    queryset = ProjectType.objects.all().order_by('id')
+    serializer_class = ProjectTypeSerializer
+    permission_classes = [AllowAny]
+
+class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
+    queryset = ProjectType.objects.all()
+    serializer_class = ProjectTypeSerializer
+    permission_classes = [AllowAny]
+
+    def update(self, request, *args, **kwargs):
+        project_type = self.get_object()
+        if project_type.is_default:
+            return Response(
+                {"message": "This is default project type. It cannot be updated."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        return super().update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        project_type = self.get_object()
+        if project_type.is_default:
+            return Response(
+                {"message": "This is default project type. It cannot be updated."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        return super().partial_update(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
+        project_type = self.get_object()
+        if project_type.is_default:
+            return Response(
+                {"message": "This is default project type. It cannot be deleted."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        project_type.delete()
+        return Response(
+            {"message": "Project type deleted successfully."},
+            status=status.HTTP_200_OK
+        )
+
+class ProjectStatusListCreateView(generics.ListCreateAPIView):
+    queryset = ProjectStatus.objects.all().order_by('id')
+    serializer_class = ProjectStatusSerializer
+    permission_classes = [AllowAny]
+
+class ProjectStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
+    queryset = ProjectStatus.objects.all()
+    serializer_class = ProjectStatusSerializer
+    permission_classes = [AllowAny]
+    def update(self, request, *args, **kwargs):
+        project_status = self.get_object()
+        if project_status.is_default:
+            return Response(
+                {"message": "This is default project status. It cannot be updated."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        return super().update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        project_status = self.get_object()
+        if project_status.is_default:
+            return Response(
+                {"message": "This is default project status. It cannot be updated."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        return super().partial_update(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
+        project_status = self.get_object()
+        if project_status.is_default:
+            return Response(
+                {"message": "This is default project status. It cannot be deleted."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        project_status.delete()
+        return Response(
+            {"message": "Project status deleted successfully."},
+            status=status.HTTP_200_OK
+        )
+
+class TaskStatusListCreateView(generics.ListCreateAPIView):
+    queryset = TaskStatus.objects.all().order_by('id')
+    serializer_class = TaskStatusSerializer
+    permission_classes = [AllowAny]
+
+class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
+    queryset = TaskStatus.objects.all()
+    serializer_class = TaskStatusSerializer
+    permission_classes = [AllowAny]
+    def update(self, request, *args, **kwargs):
+        task_status = self.get_object()
+        if task_status.is_default:
+            return Response(
+                {"message": "This is default task status. It cannot be updated."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        return super().update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        task_status = self.get_object()
+        if task_status.is_default:
+            return Response(
+                {"message": "This is default task status. It cannot be updated."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        return super().partial_update(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
+        task_status = self.get_object()
+        if task_status.is_default:
+            return Response(
+                {"message": "This is default task status. It cannot be deleted."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        task_status.delete()
+
+        return Response(
+            {"message": "Task status deleted successfully."},
+            status=status.HTTP_200_OK
+        )
+
 
 class ProfileUsersByIdView(APIView):
     permission_classes = [AllowAny]
-
     def get(self, request, profile_id):
         profile = get_object_or_404(Profile, pk=profile_id)
-
         users = User.objects.filter(
             profile=profile,
             status='Active'

@@ -1,7 +1,7 @@
 from django.urls import path
 from .views import (UserListCreateAPI,UserDetailAPI,LoginAPIView,SendOTPAPIView,VerifyOTPAPIView,ForgotPasswordAPIView,ResetPasswordAPIView,
 ClientListCreateAPI, ClientDetailAPI,ProjectListCreateAPI,ProjectDetailAPI,ProfileListCreateView,
-ProfileDetailView,ProfileUsersByIdView,ProfileUsersByNameView,RestoreUserAPI,RestoreClientAPI,RestoreProjectAPI,ProjectTaskListCreateAPI,ProjectTaskDetailAPI,TaskCommentListCreateAPI,TaskCommentDetailAPI)  
+ProfileDetailView,ProfileUsersByIdView,ProfileUsersByNameView,RestoreUserAPI,RestoreClientAPI,RestoreProjectAPI,ProjectTaskListCreateAPI,ProjectTaskDetailAPI,TaskCommentListCreateAPI,TaskCommentDetailAPI,ProjectTypeListCreateView,ProjectTypeDetailView,ProjectStatusListCreateView,ProjectStatusDetailView,TaskStatusListCreateView,TaskStatusDetailView)  
 
 urlpatterns = [
     path('users/', UserListCreateAPI.as_view(), name='user-list-create'),
@@ -30,7 +30,15 @@ urlpatterns = [
     path('project-tasks/',ProjectTaskListCreateAPI.as_view(),name='project-task-list-create'),
     path('project-tasks/<int:pk>/',ProjectTaskDetailAPI.as_view(),name='project-task-detail'),
     path('task-comments/',TaskCommentListCreateAPI.as_view(),name='task-comments'),
-    path('task-comments/<int:pk>/', TaskCommentDetailAPI.as_view(), name='task-comment-detail'),]  
+    path('task-comments/<int:pk>/', TaskCommentDetailAPI.as_view(), name='task-comment-detail'),
+    path('project-types/', ProjectTypeListCreateView.as_view(), name='project-type-list-create'),
+    path('project-types/<int:pk>/', ProjectTypeDetailView.as_view(), name='project-type-detail'),
+    path('project-statuses/', ProjectStatusListCreateView.as_view(), name='project-status-list-create'),
+    path('project-statuses/<int:pk>/', ProjectStatusDetailView.as_view(), name='project-status-detail'),
+    path('task-statuses/', TaskStatusListCreateView.as_view(), name='task-status-list-create'),
+    path('task-statuses/<int:pk>/', TaskStatusDetailView.as_view(), name='task-status-detail'),
+]
+     
     
     
     

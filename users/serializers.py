@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import User, Profile, Client, Project,ProjectAttachment,ProjectTask,TaskComment,ProjectType, ProjectStatus
+from .models import User, Profile, Client, Project,ProjectAttachment,ProjectTask,TaskComment,ProjectType,ProjectStatus,TaskStatus
 from .utils import generate_unique_username
 from django.db import transaction
 
@@ -275,6 +275,90 @@ class ProfileSerializer(serializers.ModelSerializer):
         )
 
         return Profile.objects.create(**validated_data)
+
+
+
+class ProjectTypeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProjectType
+        fields = ['id', 'name', 'is_default']
+        read_only_fields = ['id', 'is_default']
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError(
+                "Project type name cannot be empty."
+            )
+
+        # Standardize name
+        value = value.title().replace('Ai', 'AI')
+        queryset = ProjectType.objects.filter(name__iexact=value)
+        if self.instance:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError(
+                "A project type with this name already exists."
+            )
+        return value
+
+    def create(self, validated_data):
+        validated_data['is_default'] = False
+        return ProjectType.objects.create(**validated_data)
+
+class ProjectStatusSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProjectStatus
+        fields = ['id', 'name', 'is_default']
+        read_only_fields = ['id', 'is_default']
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError(
+                "Project status name cannot be empty."
+            )
+        # Standardize name
+        value = value.title().replace('Ai', 'AI')
+        queryset = ProjectStatus.objects.filter(name__iexact=value)
+        if self.instance:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError(
+                "A project status with this name already exists."
+            )
+        return value
+
+    def create(self, validated_data):
+        validated_data['is_default'] = False
+        return ProjectStatus.objects.create(**validated_data)
+
+class TaskStatusSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TaskStatus
+        fields = ['id', 'name', 'is_default']
+        read_only_fields = ['id', 'is_default']
+
+    def validate_name(self, value):
+        value = value.strip()
+
+        if not value:
+            raise serializers.ValidationError(
+                "Task status name cannot be empty."
+            )
+        value = value.title()
+        queryset = TaskStatus.objects.filter(name__iexact=value)
+        if self.instance:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError(
+                "A task status with this name already exists."
+            )
+        return value
+
+    def create(self, validated_data):
+        validated_data['is_default'] = False
+        return TaskStatus.objects.create(**validated_data)
+
 
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()

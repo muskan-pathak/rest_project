@@ -150,19 +150,20 @@ class ProjectAttachment(models.Model):
 
 
 class ProjectTask(BaseModel):
-    STATUS_CHOICES = [
-        ('Pending', 'Pending'),
-        ('In Progress', 'In Progress'),
-        ('Completed', 'Completed'),
-        ('On Hold', 'On Hold'),
-        ('Cancelled', 'Cancelled'),]
+    # STATUS_CHOICES = [
+    #     ('Pending', 'Pending'),
+    #     ('In Progress', 'In Progress'),
+    #     ('Completed', 'Completed'),
+    #     ('On Hold', 'On Hold'),
+    #     ('Cancelled', 'Cancelled'),]
     
     project = models.ForeignKey('Project',on_delete=models.PROTECT,related_name='tasks',null=True,blank=True)
     assign_by = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_by_tasks',null=True,blank=True)            
     assign_to = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_tasks',null=True,blank=True)
     title = models.CharField(max_length=200, null=True, blank=True)
     description = models.TextField(null=True, blank=True)
-    status = models.CharField(max_length=20,choices=STATUS_CHOICES,default='Pending',null=True,blank=True)
+    # status = models.CharField(max_length=20,choices=STATUS_CHOICES,default='Pending',null=True,blank=True)
+    status = models.ForeignKey('TaskStatus',on_delete=models.PROTECT,related_name='tasks',null=True,blank=True)
     deadline_date = models.DateField(null=True, blank=True)
     completion_date = models.DateField(null=True, blank=True)
     # created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
@@ -175,6 +176,13 @@ class ProjectTask(BaseModel):
               
     def __str__(self):
         return self.title or f"Task {self.id}"
+
+class TaskStatus(models.Model):
+    name = models.CharField(max_length=100, unique=True)
+    is_default = models.BooleanField(default=False)
+
+    def __str__(self):
+        return self.name
 
 
 class TaskComment(models.Model):
