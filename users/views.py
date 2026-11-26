@@ -25,37 +25,128 @@ def is_admin_or_super_admin(user):
         and user.profile.name.strip().casefold()
         in ['admin', 'super admin']
     )
+def is_super_admin(user):
+    return (
+        user.profile is not None
+        and user.profile.name.strip().casefold() == 'super admin'
+    )
+
+def is_admin(user):
+    return (
+        user.profile is not None
+        and user.profile.name.strip().casefold() == 'admin'
+    )
+
+def exclude_super_admin_created(queryset, field='created_by'):
+    return queryset.filter(
+        Q(**{f'{field}__isnull': True}) |
+        Q(**{f'{field}__profile__isnull': True}) |
+        ~Q(**{f'{field}__profile__name__iexact': 'Super Admin'})
+    )
+
 def get_accessible_projects(user, queryset):
-    if is_admin_or_super_admin(user):
-        return queryset
     profile_name = (
         user.profile.name.strip().casefold()
         if user.profile else ""
     )
-    if profile_name == "client":
+    if profile_name == 'super admin': # super admin can see all projects
+        return queryset
+    if profile_name == 'admin': # admin cannot see projects created by super admin
+        return exclude_super_admin_created(queryset)
+    if profile_name == 'client': # client can see only their projects
         return queryset.filter(client_user=user)
-    return queryset.filter(
-        Q(created_by=user) | Q(manager=user)
-    ).distinct()
+    if profile_name == 'manager': # manager can see project assign to them 
+        return queryset.filter(manager=user)
+    # Team Leader can see projects created by them
+    # or projects where they are assigned as manager
+    if profile_name == 'team leader':
+        return queryset.filter(
+            Q(created_by=user) | Q(manager=user)
+        ).distinct()
+
+    return queryset.none()
 
 def get_accessible_tasks(user, queryset):
-    if is_admin_or_super_admin(user):
+    profile_name = (
+        user.profile.name.strip().casefold()
+        if user.profile else ""
+    )
+    if profile_name == 'super admin': # super admin can see all tasks
         return queryset
-    return queryset.filter(
-        Q(created_by=user) |
-        Q(assign_by=user) |
-        Q(assign_to=user)
-    ).distinct()
+    if profile_name == 'admin': # admin can not see superadmin created tasks
+        return exclude_super_admin_created(queryset)
+    if profile_name in ['manager', 'team leader']:
+        return queryset.filter(
+            Q(created_by=user) |
+            Q(assign_by=user) |
+            Q(assign_to=user)
+        ).distinct()
+    return queryset.none()
+
+# def get_accessible_projects(user, queryset):
+#     profile_name = (
+#         user.profile.name.strip().casefold()
+#         if user.profile else ""
+#     )
+#     # Admin and Super Admin can see all projects
+#     if profile_name in ['admin', 'super admin']:
+#         return queryset
+#     # Client can see only their associated projects
+#     if profile_name == 'client':
+#         return queryset.filter(client_user=user)
+#     # Manager can see projects assigned to them
+#     if profile_name == 'manager':
+#         return queryset.filter(manager=user)
+#     # Team Leader can see projects they created
+#     # or projects where they are assigned as manager
+#     if profile_name == 'team leader':
+#         return queryset.filter(
+#             Q(created_by=user) | Q(manager=user)
+#         ).distinct()
+#     # Other roles cannot see projects
+#     return queryset.none()
+
+
+# def get_accessible_tasks(user, queryset):
+#     profile_name = (
+#         user.profile.name.strip().casefold()
+#         if user.profile else ""
+#     )
+#     if profile_name in ['admin', 'super admin']: # admin superadmin can see all task 
+#         return queryset
+#     if profile_name in ['manager', 'team leader']: # manager and team leader can see task created by them assign by them and assign to them
+#         return queryset.filter(
+#             Q(created_by=user) |
+#             Q(assign_by=user) |
+#             Q(assign_to=user)
+#         ).distinct()
+#     # Other profiles cannot see tasks
+#     return queryset.none() 
 
 class UserListCreateAPI(APIView): # this is for creating users and listing all users
     permission_classes = [IsAuthenticated] # this for allowing any user to acess this view
-
     def get(self, request):
+        allowed_params = {'status','search','first_name','last_name','email','profile','phone','is_default','page'}
+        invalid_params = set(request.query_params.keys()) - allowed_params
+        if invalid_params:
+            return Response(
+                {
+                    "error": "Invalid filter parameter.",
+                    "invalid_params": list(invalid_params)
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
         user_status = request.query_params.get('status', 'Active')
-        if is_admin_or_super_admin(request.user):
+
+        if is_super_admin(request.user):
             users = User.objects.filter(
                 status__iexact=user_status
             )
+        elif is_admin(request.user):
+            users = User.objects.filter(
+                status__iexact=user_status
+            )
+            users = exclude_super_admin_created(users)
         else:
             users = User.objects.filter(
                 Q(status__iexact=user_status)
@@ -63,6 +154,17 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
                 Q(id=request.user.id) |
                 Q(created_by=request.user)
             ).distinct()
+        # if is_admin_or_super_admin(request.user):
+        #     users = User.objects.filter(
+        #         status__iexact=user_status
+        #     )
+        # else:
+        #     users = User.objects.filter(
+        #         Q(status__iexact=user_status)
+        #     ).filter(
+        #         Q(id=request.user.id) |
+        #         Q(created_by=request.user)
+        #     ).distinct()
         # General search
         search = request.query_params.get("search", "").strip()
         if search:
@@ -97,6 +199,22 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
         if phone:
             users = users.filter(phone__icontains=phone)
 
+        # Profile is_default filter
+        is_default = request.query_params.get("is_default")
+        if is_default is not None:
+            is_default = is_default.strip().lower()
+            if is_default == "true":
+                users = users.filter(profile__is_default=True)
+            elif is_default == "false":
+                users = users.filter(profile__is_default=False)
+            else:
+                return Response(
+                    {
+                        "error": "is_default must be either true or false."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
         # Pagination
         paginator = PageNumberPagination()
         paginated_users = paginator.paginate_queryset(users, request)
@@ -105,67 +223,7 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
             paginated_users,
             many=True
         )
-
         return paginator.get_paginated_response(serializer.data)
-    # def get(self, request):
-    #     if (
-    #         request.user.profile is None
-    #         or request.user.profile.name.strip().casefold()
-    #         not in ['admin', 'super admin']
-    #     ):
-    #             return Response(
-    #                 {
-    #                     "error": "Only Admin and Super Admin can get users."
-    #                 },
-    #                 status=status.HTTP_403_FORBIDDEN
-    #             )
-    #         # users = User.objects.filter(status='Active')
-    #     user_status = request.query_params.get('status', 'Active')
-    #     users = User.objects.filter(status__iexact=user_status)
-
-    #     # General search
-    #     search = request.query_params.get("search", "").strip() # query_parms url ki query parameter ko access krta h
-
-    #     if search:
-    #         for word in search.split():
-    #             users = users.filter( # q object ko use krke multiple fields me search kr skte h
-    #                 Q(username__icontains=word) |   # contains partial match krta h, icontains case insensitive match krta h
-    #                 Q(email__icontains=word) |
-    #                 Q(first_name__icontains=word) |
-    #                 Q(last_name__icontains=word) |
-    #                 Q(phone__icontains=word) |
-    #                 Q(profile__name__icontains=word)
-    #             )
-
-    # # Individual filters
-    #     first_name = request.query_params.get("first_name", "").strip()
-    #     last_name = request.query_params.get("last_name", "").strip()
-    #     email = request.query_params.get("email", "").strip()
-    #     profile = request.query_params.get("profile", "").strip()
-    #     phone = request.query_params.get("phone", "").strip()
-
-    #     if first_name:
-    #         users = users.filter(first_name__icontains=first_name)
-
-    #     if last_name:
-    #         users = users.filter(last_name__icontains=last_name)
-
-    #     if email:
-    #         users = users.filter(email__icontains=email)
-
-    #     if profile:
-    #         users = users.filter(profile__name__iexact=profile)
-
-    #     if phone:
-    #         users = users.filter(phone__icontains=phone)
-
-    #     # Pagination
-    #     paginator = PageNumberPagination()
-    #     paginated_users = paginator.paginate_queryset(users, request)
-
-    #     serializer = UserSerializer(paginated_users, many=True)
-
-    #     return paginator.get_paginated_response(serializer.data)
     
     def post(self, request): # only admin and superadmin can create user
         if request.user.profile is None or request.user.profile.name.strip().casefold() not in ["admin", "super admin"]:
@@ -173,12 +231,9 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
                 {"error": "Only Admin or Super Admin can create users."},
                 status=status.HTTP_403_FORBIDDEN
             )
-
-        serializer = UserSerializer(data=request.data)
-
+        serializer = UserSerializer(data=request.data,context={'request': request})
         if serializer.is_valid():
-            user = serializer.save(created_by=request.user,modified_by=request.user)
-
+            user = serializer.save(created_by=request.user)
             try:
                 send_mail(
                     subject='Welcome to Our Platform',
@@ -194,12 +249,10 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
                     {"error": f"User created but failed to send email: {str(e)}"},
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR
                 )
-
             return Response(
-                UserSerializer(user).data,
+                UserSerializer(user,context={'request': request}).data,
                 status=status.HTTP_201_CREATED
             )
-
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
@@ -208,11 +261,18 @@ class UserDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
     def get_user(self, pk, request):
         users = User.objects.filter(pk=pk)
-
-        if not is_admin_or_super_admin(request.user):
+        if is_super_admin(request.user):
+            pass
+        elif is_admin(request.user):
+            users = exclude_super_admin_created(users)
+        else:
             users = users.filter(id=request.user.id)
-
         return users.first()
+    # def get_user(self, pk, request):
+    #     users = User.objects.filter(pk=pk)
+    #     if not is_admin_or_super_admin(request.user):
+    #         users = users.filter(id=request.user.id)
+    #     return users.first()
 
     
 
@@ -223,7 +283,6 @@ class UserDetailAPI(APIView):
     #         return None
 
     def check_admin_permission(self, request):
-
         if (
             request.user.profile is None
             or request.user.profile.name.strip().casefold()
@@ -440,9 +499,7 @@ class LoginAPIView(APIView):
                 {"error": "Invalid email or password"},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
-
         refresh = RefreshToken.for_user(user)
-
         return Response(
             {
                 "message": "Login successful",
@@ -907,7 +964,7 @@ class ProjectListCreateAPI(APIView):
         return (
             Project.objects
             .filter(is_deleted=False)
-            .exclude(project_status='Inactive')
+            .exclude(project_status__name__iexact='Inactive')
             .select_related('client','client_user','client_user__profile','manager','manager__profile')      
             .prefetch_related('attachments')
             .order_by('-id')
@@ -971,9 +1028,12 @@ class ProjectListCreateAPI(APIView):
         if description:
             projects = projects.filter(description__icontains=description)
 
+        # if project_status:
+        #     projects = projects.filter(project_status__iexact=project_status)
         if project_status:
-            projects = projects.filter(project_status__iexact=project_status)
-
+            projects = projects.filter(
+                project_status__name__iexact=project_status
+            )
         if client.isdigit():
             projects = projects.filter(client_id=int(client))
 
@@ -1063,38 +1123,75 @@ class ProjectListCreateAPI(APIView):
         )
         return paginator.get_paginated_response(serializer.data)
 
+    
     @transaction.atomic
     def post(self, request):
+        # Only Admin and Super Admin can create projects
+        allowed_profiles = ['Admin', 'Super Admin']
+        user_profile = request.user.profile.name
+        if user_profile not in allowed_profiles:
+            return Response(
+                {'error': 'Only Admin and Super Admin can create projects.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
         serializer = ProjectSerializer(
             data=request.data,
             context={'request': request}
         )
-
         if serializer.is_valid():
             project = serializer.save()
-
             transaction.on_commit(
                 lambda: send_project_notification(project)
             )
-
             transaction.on_commit(
                 lambda: send_manager_notification(project)
             )
-
             response_serializer = ProjectSerializer(
                 project,
                 context={'request': request}
             )
-
             return Response(
                 response_serializer.data,
                 status=status.HTTP_201_CREATED
             )
-
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
         )
+
+
+    # @transaction.atomic
+    # def post(self, request):
+    #     serializer = ProjectSerializer(
+    #         data=request.data,
+    #         context={'request': request}
+    #     )
+
+    #     if serializer.is_valid():
+    #         project = serializer.save()
+
+    #         transaction.on_commit(
+    #             lambda: send_project_notification(project)
+    #         )
+
+    #         transaction.on_commit(
+    #             lambda: send_manager_notification(project)
+    #         )
+
+    #         response_serializer = ProjectSerializer(
+    #             project,
+    #             context={'request': request}
+    #         )
+
+    #         return Response(
+    #             response_serializer.data,
+    #             status=status.HTTP_201_CREATED
+    #         )
+
+    #     return Response(
+    #         serializer.errors,
+    #         status=status.HTTP_400_BAD_REQUEST
+    #     )
 
     # @transaction.atomic
     # def post(self, request):
@@ -1125,12 +1222,12 @@ class ProjectListCreateAPI(APIView):
 class ProjectDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
-
     def get_queryset(self):
         return (
             Project.objects
             .filter(is_deleted=False)
-            .exclude(project_status='Inactive')
+            .exclude(project_status__name__iexact='Inactive')
+            # .exclude(project_status='Inactive')
             .prefetch_related('attachments')
         )
 
@@ -1166,8 +1263,7 @@ class ProjectDetailAPI(APIView):
             return None
 
     def get(self, request, pk):
-        project = self.get_project(pk)
-
+        project = self.get_project(pk,request)
         if project is None:
             return Response(
                 {'error': 'Project not found.'},
@@ -1181,38 +1277,31 @@ class ProjectDetailAPI(APIView):
 
     @transaction.atomic
     def put(self, request, pk):
-        project = self.get_project(pk)
-
+        project = self.get_project(pk,request)
         if project is None:
             return Response(
                 {'error': 'Project not found.'},
                 status=status.HTTP_404_NOT_FOUND
             )
-
         serializer = ProjectSerializer(
             project,
             data=request.data,
             context={'request': request}
         )
-
         if serializer.is_valid():
             project = serializer.save()
-
             response_serializer = ProjectSerializer(
                 project,
                 context={'request': request}
             )
-
             return Response(response_serializer.data)
-
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
-        )    
-        
+        )         
     @transaction.atomic
     def patch(self, request, pk):
-        project = self.get_project(pk)
+        project = self.get_project(pk,request)
         if project is None:
             return Response(
                 {'error': 'Project not found.'},
@@ -1222,10 +1311,8 @@ class ProjectDetailAPI(APIView):
             project.is_deleted = True
             project.deleted_at = timezone.now()
             project.modified_by = request.user
-
             project.save(
                 update_fields=['is_deleted','modified_by','modified_at'])
-
             return Response(
                 {'message': 'Project deleted successfully.'},
                 status=status.HTTP_200_OK
@@ -1237,7 +1324,7 @@ class ProjectDetailAPI(APIView):
             project = serializer.save()
             response_serializer = ProjectSerializer(
                 project,context={'request': request})
-
+            
             return Response(response_serializer.data)
 
         return Response(
@@ -1245,45 +1332,10 @@ class ProjectDetailAPI(APIView):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-
-
-    # @transaction.atomic
-    # def patch(self, request, pk):
-    #     project = self.get_project(pk)
-
-    #     if project is None:
-    #         return Response(
-    #             {'error': 'Project not found.'},
-    #             status=status.HTTP_404_NOT_FOUND
-    #         )
-
-    #     serializer = ProjectSerializer(
-    #         project,
-    #         data=request.data,
-    #         partial=True,
-    #         context={'request': request}
-    #     )
-
-    #     if serializer.is_valid():
-    #         project = serializer.save()
-
-    #         response_serializer = ProjectSerializer(
-    #             project,
-    #             context={'request': request}
-    #         )
-
-    #         return Response(response_serializer.data)
-
-    #     return Response(
-    #         serializer.errors,
-    #         status=status.HTTP_400_BAD_REQUEST
-    #     )
-
     def delete(self, request, pk, attachment_id=None):
-
     # Individual attachment delete
         if attachment_id is not None:
-            project = self.get_project(pk)
+            project = self.get_project(pk,request)
 
             if project is None:
                 return Response(
@@ -1337,10 +1389,8 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Profile.objects.all()
     serializer_class = ProfileSerializer
     permission_classes = [AllowAny]
-
     def update(self, request, *args, **kwargs):
         profile = self.get_object()
-
         if profile.is_default:
             return Response(
                 {"message": "This is default profile. It cannot be updated."},
@@ -1351,26 +1401,21 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def partial_update(self, request, *args, **kwargs):
         profile = self.get_object()
-
         if profile.is_default:
             return Response(
                 {"message": "This is default profile. It cannot be updated."},
                 status=status.HTTP_400_BAD_REQUEST
             )
-
         return super().partial_update(request, *args, **kwargs)
 
     def delete(self, request, *args, **kwargs):
         profile = self.get_object()
-
         if profile.is_default:
             return Response(
                 {"message": "This is default profile. it cannot be updated."},
                 status=status.HTTP_400_BAD_REQUEST
             )
-
         profile.delete()
-
         return Response(
             {"message": "Profile deleted successfully."},
             status=status.HTTP_200_OK
@@ -1538,12 +1583,10 @@ class ProfileUsersByNameView(APIView):
             Profile,
             name__iexact=profile_name
         )
-
         users = User.objects.filter(
             profile=profile,
             status='Active'
         ).order_by('id')
-
         return Response({
             'profile': {
                 'id': profile.id,
@@ -1766,7 +1809,6 @@ class RestoreClientAPI(APIView):
 
 class RestoreProjectAPI(APIView):
     permission_classes = [AllowAny]
-
     def patch(self, request, ids=None):
 
         # Get IDs from URL or request body
@@ -1866,7 +1908,6 @@ class RestoreProjectAPI(APIView):
 
 class ProjectTaskListCreateAPI(APIView):
     permission_classes = [IsAuthenticated]
-
     def get_queryset(self):
         return (
             ProjectTask.objects
@@ -1912,29 +1953,33 @@ class ProjectTaskListCreateAPI(APIView):
 
     # POST - Create new task
     def post(self, request):
-
+        allowed_profiles = ['admin', 'super admin', 'manager', 'team leader'] # only admin and super admin manager and team leader can create a task
+        profile_name = (
+            request.user.profile.name.strip().casefold()
+            if request.user.profile else ""
+        )
+        if profile_name not in allowed_profiles:
+            return Response(
+                {'error': 'You do not have permission to create tasks.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
         serializer = ProjectTaskSerializer(
             data=request.data,
             context={'request': request}
         )
-
         if serializer.is_valid():
-
             task = serializer.save(
                 created_by=request.user,
                 modified_by=request.user
             )
-
             response_serializer = ProjectTaskSerializer(
                 task,
                 context={'request': request}
             )
-
             return Response(
                 response_serializer.data,
                 status=status.HTTP_201_CREATED
             )
-
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
@@ -1942,6 +1987,21 @@ class ProjectTaskListCreateAPI(APIView):
 
 class ProjectTaskDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
+    def has_task_modify_permission(self, user, task):
+        profile_name = (
+            user.profile.name.strip().casefold()
+            if user.profile else ""
+        )
+        # Admin and Super Admin can modify any task
+        if profile_name in ['admin', 'super admin']:
+            return True
+        # Manager and Team Leader can modify
+        # only tasks created by themselves
+        if profile_name in ['manager', 'team leader']:
+            return task.created_by_id == user.id
+
+        return False
+    
     def get_task(self, pk, request):
         try:
             tasks = ProjectTask.objects.filter(
@@ -2004,6 +2064,12 @@ class ProjectTaskDetailAPI(APIView):
                 {'error': 'Task not found.'},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        if not self.has_task_modify_permission(request.user, task):
+            return Response(
+                {'error': 'You do not have permission to update this task.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
         serializer = ProjectTaskSerializer(
             task,
             data=request.data,
@@ -2036,6 +2102,11 @@ class ProjectTaskDetailAPI(APIView):
             return Response(
                 {'error': 'Task not found.'},
                 status=status.HTTP_404_NOT_FOUND
+            )
+        if not self.has_task_modify_permission(request.user, task):
+            return Response(
+                {'error': 'You do not have permission to update or delete this task.'},
+                status=status.HTTP_403_FORBIDDEN
             )
 
         if not request.data: # soft delete
@@ -2100,7 +2171,156 @@ class ProjectTaskDetailAPI(APIView):
     #         status=status.HTTP_200_OK
     #     )
 
+# def can_access_task_comments(user, task):
+#     profile_name = (
+#         user.profile.name.strip().casefold()
+#         if user.profile else ""
+#     )
+#     # Super Admin and Admin can access all task comments
+#     if profile_name in ['super admin', 'admin']:
+#         return True
+#     # Assign By and Assign To can access comments
+#     if user.id in [task.assign_by_id, task.assign_to_id]:
+#         return True
+#     return False
 
+# def can_access_task_comments(user, task):
+#     profile_name = (
+#         user.profile.name.strip().casefold()
+#         if user.profile else ""
+#     )
+
+#     # Super Admin can access all task comments
+#     if profile_name == 'super admin':
+#         return True
+
+#     # Admin can access comments except those created by Super Admin
+#     if profile_name == 'admin':
+#         return not (
+#             task.comments.filter(
+#                 user__profile__name__iexact='Super Admin'
+#             ).exists()
+#         )
+
+#     # Assign By and Assign To can access comments
+#     if user.id in [task.assign_by_id, task.assign_to_id]:
+#         return True
+#     return False
+
+def can_access_task_comments(user, task):
+    profile_name = (
+        user.profile.name.strip().casefold()
+        if user.profile else ""
+    )
+    # Super Admin and Admin can comment on all tasks
+    if profile_name in ['super admin', 'admin']:
+        return True
+    # Other users can comment only on tasks assigned by them or assigned to them
+    if user.id in [task.assign_by_id, task.assign_to_id]:
+        return True
+    return False
+
+def get_accessible_task_comments(user, queryset):
+    profile_name = (
+        user.profile.name.strip().casefold()
+        if user.profile else ""
+    )
+    # Super Admin can see all comments
+    if profile_name == 'super admin':
+        return queryset
+    # Admin cannot see comments created by Super Admin
+    if profile_name == 'admin':
+        return queryset.exclude(
+            user__profile__name__iexact='Super Admin'
+        )
+    # Other users can see comments only on tasks assigned by them or assigned to them
+    return queryset.filter(
+        Q(task__assign_by=user) |
+        Q(task__assign_to=user)
+    ).distinct()
+
+# def get_accessible_task_comments(user, queryset):
+#     profile_name = (
+#         user.profile.name.strip().casefold()
+#         if user.profile else ""
+#     )
+#     # Super Admin can see all comments
+#     if profile_name == 'super admin':
+#         return queryset
+#     # Admin cannot see comments created by Super Admin
+#     if profile_name == 'admin':
+#         return queryset.exclude(
+#             user__profile__name__iexact='Super Admin'
+#         )
+#     # Other users can see comments only on
+#     # tasks assigned by them or assigned to them
+#     return queryset.filter(
+#         Q(task__assign_by=user) |
+#         Q(task__assign_to=user)
+#     ).distinct()
+
+# def get_accessible_task_comments(user, queryset):
+#     profile_name = (
+#         user.profile.name.strip().casefold()
+#         if user.profile else ""
+#     )
+#     # Super Admin and Admin can see all comments
+#     if profile_name in ['super admin', 'admin']:
+#         return queryset
+#     # Other users can see comments only on
+#     # tasks assigned by them or assigned to them
+#     return queryset.filter(
+#         Q(task__assign_by=user) |
+#         Q(task__assign_to=user)
+#     ).distinct()
+
+def can_update_task_comment(user, comment):
+    return comment.user_id == user.id
+
+def can_delete_task_comment(user, comment):
+    profile_name = (
+        user.profile.name.strip().casefold()
+        if user.profile else ""
+    )
+    if profile_name == 'super admin': # super admin can delete all comments
+        return True
+    if profile_name == 'admin': # admin can not delete super admin's comment
+        return (
+            comment.user is None or
+            comment.user.profile is None or
+            comment.user.profile.name.strip().casefold()
+            != 'super admin'
+        )
+    return comment.user_id == user.id # other user can only delete their own comments
+
+# def can_delete_task_comment(user, comment):
+#     profile_name = (
+#         user.profile.name.strip().casefold()
+#         if user.profile else ""
+#     )
+#     # Super Admin can delete all comments
+#     if profile_name == 'super admin':
+#         return True
+
+#     # Admin cannot delete Super Admin's comments
+#     if profile_name == 'admin':
+#         return (
+#             comment.user.profile is None or
+#             comment.user.profile.name.strip().casefold()
+#             != 'super admin'
+#         )
+
+#     # Other users can delete only their own comments
+#     return comment.user_id == user.id
+
+# def can_delete_task_comment(user, comment):
+#     profile_name = (
+#         user.profile.name.strip().casefold()
+#         if user.profile else ""
+#     )
+#     if profile_name in ['super admin', 'admin']:
+#         return True
+#     return comment.user_id == user.id
 
 class TaskCommentListCreateAPI(APIView):
     permission_classes = [IsAuthenticated]
@@ -2112,9 +2332,13 @@ class TaskCommentListCreateAPI(APIView):
             .order_by('-id')
         )
 
-    # GET - List all task comments
     def get(self, request):
         comments = self.get_queryset()
+        # Apply comment access permissions
+        comments = get_accessible_task_comments(
+            request.user,
+            comments
+        )
         task_id = request.query_params.get('task_id')
         if task_id:
             comments = comments.filter(task_id=task_id)
@@ -2123,27 +2347,35 @@ class TaskCommentListCreateAPI(APIView):
             comments,
             request
         )
-
         serializer = TaskCommentSerializer(
-            paginated_comments,many=True,context={'request': request})
-    
+            paginated_comments,
+            many=True,
+            context={'request': request}
+        )
         return paginator.get_paginated_response(serializer.data)
-
-
-    def post(self, request): # create comment
+    
+    def post(self, request):
         serializer = TaskCommentSerializer(
             data=request.data,
             context={'request': request}
         )
         if serializer.is_valid():
+            task = serializer.validated_data.get('task')
+            # Check whether user can comment on this task
+            if not can_access_task_comments(request.user, task):
+                return Response(
+                    {'error': 'You do not have permission to comment on this task.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
             comment = serializer.save(user=request.user)
-            response_serializer = TaskCommentSerializer(comment,context={'request': request})
-
+            response_serializer = TaskCommentSerializer(
+                comment,
+                context={'request': request}
+            )
             return Response(
                 response_serializer.data,
                 status=status.HTTP_201_CREATED
             )
-
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
@@ -2151,21 +2383,64 @@ class TaskCommentListCreateAPI(APIView):
 
 class TaskCommentDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
-    def get_object(self, pk):
-        return get_object_or_404(
-            TaskComment.objects.select_related('task', 'user'),
-            pk=pk,task__is_deleted=False)
+    def get_object(self, pk, request):
+        comments = TaskComment.objects.select_related('task','user','user__profile'
+        ).filter(
+            task__is_deleted=False
+        )
+
+        comments = get_accessible_task_comments(
+            request.user,
+            comments
+        )
+
+        return get_object_or_404(comments, pk=pk)
+    # def get_object(self, pk, request):
+    #     comments = TaskComment.objects.select_related(
+    #         'task', 'user', 'user__profile'
+    #     ).filter(
+    #         task__is_deleted=False
+    #     )
+    #     comments = get_accessible_task_comments(
+    #         request.user,
+    #         comments
+    #     )
+    #     return get_object_or_404(comments, pk=pk)
+    # def get_object(self, pk):
+    #     return get_object_or_404(
+    #         TaskComment.objects.select_related('task', 'user'),
+    #         pk=pk,task__is_deleted=False)
         
-    def get(self, request, pk):     # for single task details
-        comment = self.get_object(pk)
+    # def get(self, request, pk):     # for single task details
+    #     comment = self.get_object(pk)
+    #     serializer = TaskCommentSerializer(
+    #         comment,context={'request': request})
+
+    #     return Response(
+    #         serializer.data,status=status.HTTP_200_OK)   
+
+    def get(self, request, pk):
+        comment = self.get_object(pk,request)
+        if not can_access_task_comments(request.user, comment.task):
+            return Response(
+                {'error': 'You do not have permission to view this comment.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
         serializer = TaskCommentSerializer(
-            comment,context={'request': request})
-
+            comment,
+            context={'request': request}
+        )
         return Response(
-            serializer.data,status=status.HTTP_200_OK)   
-
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
     def put(self, request, pk):
-        comment = self.get_object(pk)
+        comment = self.get_object(pk,request)
+        if not can_update_task_comment(request.user, comment):
+            return Response(
+                {'error': 'You can only update your own comments.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
         serializer = TaskCommentSerializer(comment,data=request.data,context={'request': request})
         if serializer.is_valid():
             serializer.save()
@@ -2179,7 +2454,12 @@ class TaskCommentDetailAPI(APIView):
             status=status.HTTP_400_BAD_REQUEST
         )
     def patch(self, request, pk):
-        comment = self.get_object(pk)
+        comment = self.get_object(pk,request)
+        if not can_update_task_comment(request.user, comment):
+            return Response(
+                {'error': 'You can only update your own comments.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
         serializer = TaskCommentSerializer(comment,data=request.data,partial=True,
             context={'request': request})
 
@@ -2196,13 +2476,26 @@ class TaskCommentDetailAPI(APIView):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    def delete(self, request, pk):  # hard delete comment
-        comment = self.get_object(pk)
+    def delete(self, request, pk):
+        comment = self.get_object(pk,request)
+        if not can_delete_task_comment(request.user, comment):
+            return Response(
+                {'error': 'You do not have permission to delete this comment.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
         comment.delete()
         return Response(
             {"message": "Task comment deleted successfully."},
             status=status.HTTP_200_OK
         )
+
+    # def delete(self, request, pk):  # hard delete comment
+    #     comment = self.get_object(pk)
+    #     comment.delete()
+    #     return Response(
+    #         {"message": "Task comment deleted successfully."},
+    #         status=status.HTTP_200_OK
+    #     )
 
 
 
