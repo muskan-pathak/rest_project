@@ -1,6 +1,6 @@
 from rest_framework import serializers
-from .models import User, Profile, Client, Project,ProjectAttachment,ProjectTask,TaskComment,ProjectType,ProjectStatus,TaskStatus
-from .utils import generate_unique_username
+from .models import User, Profile, Client, Project,ProjectAttachment,ProjectTask,TaskComment,ProjectType,ProjectStatus,TaskStatus,ProjectMapping
+from .utils import generate_unique_username,send_team_leader_project_email
 from django.db import transaction
 
 class ProfileIdOrNameField(serializers.RelatedField): 
@@ -377,8 +377,6 @@ class LoginSerializer(serializers.Serializer):
         trim_whitespace=False,
         required = False
     )
-
-
 class SendOTPSerializer(serializers.Serializer):  # validate krega email ko
     email = serializers.EmailField()
 
@@ -394,7 +392,6 @@ class VerifyOTPSerializer(serializers.Serializer): # email and otp dono ko valid
 
 class ForgotPasswordSerializer(serializers.Serializer):
     email = serializers.EmailField()
-
 
 class ResetPasswordSerializer(serializers.Serializer):
     email = serializers.EmailField()  # jiska password reset krna h uska email
@@ -462,7 +459,6 @@ class ClientSerializer(serializers.ModelSerializer):
                 'id': obj.modified_by.profile.id,
                 'name': obj.modified_by.profile.name
             }
-
         return {
             'id': obj.modified_by.id,
             'first_name': obj.modified_by.first_name,
@@ -480,7 +476,7 @@ class ProjectSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True
     )
-   
+ 
     attachments = serializers.SerializerMethodField(read_only=True)
     created_by = serializers.SerializerMethodField()
     modified_by = serializers.SerializerMethodField()
@@ -669,6 +665,30 @@ class ProjectSerializer(serializers.ModelSerializer):
         return value
     
     def validate(self, attrs):
+        # Manager field-level permission
+        request = self.context.get('request')
+        if self.instance is not None and request:
+            user = request.user
+            profile_name = (
+                user.profile.name.strip().casefold()
+                if user.profile else ""
+            )
+            if profile_name == 'manager':
+                allowed_fields = {
+                    'description',
+                    'project_status',
+                    'new_attachments'
+                }
+
+                submitted_fields = set(self.initial_data.keys())
+
+                restricted_fields = submitted_fields - allowed_fields
+
+                if restricted_fields:
+                    raise serializers.ValidationError({
+                        field: "Manager is not allowed to update this field."
+                        for field in sorted(restricted_fields)
+                    })
         required_fields = ['project_title', 'manager']
         for field in required_fields:
             if self.instance is not None and field not in attrs:
@@ -777,7 +797,7 @@ class ProjectSerializer(serializers.ModelSerializer):
                     'error': f'Manager with ID {manager_id} is not active.'
                 })
 
-            if manager.profile is None or manager.profile.name.casefold() != 'manager':
+            if manager.profile is None or manager.profile.name.strip().casefold() != 'manager':
                 raise serializers.ValidationError({
                     'error': 'Only users with Manager profile can be assigned as project manager.'
                 })
@@ -871,37 +891,41 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def update(self, instance, validated_data):
-        new_attachments = validated_data.pop('new_attachments', []) # new attachment retrieve kr rhe h
+        new_attachments = validated_data.pop('new_attachments', [])
         delete_attachment_ids = validated_data.pop(
             'delete_attachment_ids', []
         )
-
         request = self.context.get('request')
         user = request.user if request else None
-
-        # Check that requested attachment IDs belong to this project
-        if delete_attachment_ids: # check kr rhe h ki delete_attachment_ids empty h ya nhi
+        # Delete existing attachments
+        if delete_attachment_ids:
+            profile_name = (
+                user.profile.name.strip().casefold()
+                if user and user.profile else ""
+            )
+            # Manager cannot delete existing attachments
+            if profile_name == 'manager':
+                raise serializers.ValidationError({
+                    'delete_attachment_ids':
+                    'Managers are not allowed to delete existing attachments.'
+                })
+            # Check that attachment IDs belong to this project
             attachments_to_delete = instance.attachments.filter(
                 id__in=delete_attachment_ids
             )
-
             found_ids = set(
                 attachments_to_delete.values_list('id', flat=True)
             )
             requested_ids = set(delete_attachment_ids)
-
             if found_ids != requested_ids:
                 raise serializers.ValidationError({
                     'delete_attachment_ids':
                     'One or more attachment IDs do not belong to this project.'
                 })
-
             attachments_to_delete.delete()
-
         # Update project fields
         for attribute, value in validated_data.items():
             setattr(instance, attribute, value)
-
         instance.modified_by = user
         instance.save()
 
@@ -910,12 +934,72 @@ class ProjectSerializer(serializers.ModelSerializer):
             ProjectAttachment.objects.create(
                 project=instance,
                 file=file,
-                file_name=file.name,
-                # uploaded_by=user,
-                # modified_by=user
+                file_name=file.name
             )
 
         return instance
+
+    
+
+    # @transaction.atomic
+    # def update(self, instance, validated_data):
+    #     new_attachments = validated_data.pop('new_attachments', []) # new attachment retrieve kr rhe h
+    #     delete_attachment_ids = validated_data.pop(
+    #         'delete_attachment_ids', []
+    #     )
+    #     request = self.context.get('request')
+    #     user = request.user if request else None
+    #     if delete_attachment_ids:
+    #         profile_name = (
+    #             user.profile.name.strip().casefold()
+    #             if user and user.profile else ""
+    #         )
+    #         if profile_name == 'manager':
+    #             raise serializers.ValidationError({
+    #                 'delete_attachment_ids':
+    #                 'Managers are not allowed to delete existing attachments.'
+    #             })
+    #         attachments_to_delete = instance.attachments.filter(
+    #             id__in=delete_attachment_ids
+    #         )
+
+    #     # Check that requested attachment IDs belong to this project
+    #     # if delete_attachment_ids: # check kr rhe h ki delete_attachment_ids empty h ya nhi
+    #     #     attachments_to_delete = instance.attachments.filter(
+    #     #         id__in=delete_attachment_ids
+    #     #     )
+
+    #     #     found_ids = set(
+    #     #         attachments_to_delete.values_list('id', flat=True)
+    #     #     )
+    #     #     requested_ids = set(delete_attachment_ids)
+
+    #     #     if found_ids != requested_ids:
+    #     #         raise serializers.ValidationError({
+    #     #             'delete_attachment_ids':
+    #     #             'One or more attachment IDs do not belong to this project.'
+    #     #         })
+
+    #     #     attachments_to_delete.delete()
+
+    #     # Update project fields
+    #     for attribute, value in validated_data.items():
+    #         setattr(instance, attribute, value)
+
+    #     instance.modified_by = user
+    #     instance.save()
+
+    #     # Add new attachments
+    #     for file in new_attachments:
+    #         ProjectAttachment.objects.create(
+    #             project=instance,
+    #             file=file,
+    #             file_name=file.name,
+    #             # uploaded_by=user,
+    #             # modified_by=user
+    #         )
+
+    #     return instance
 
 
 class ProjectAttachmentSerializer(serializers.ModelSerializer):
@@ -926,6 +1010,235 @@ class ProjectAttachmentSerializer(serializers.ModelSerializer):
         fields = ['id', 'file', 'file_name']
 
         read_only_fields = ['id']
+
+class ProjectMappingSerializer(serializers.ModelSerializer):
+    # project = serializers.PrimaryKeyRelatedField(
+    #     queryset=Project.objects.filter(is_deleted=False),
+    #     required=True
+    # )
+    project = serializers.IntegerField(source='project_id',required=True)
+    team_leaders = serializers.ListField(child=serializers.IntegerField(),
+    required=True,allow_empty=False,error_messages={
+        'empty': 'Team Leader is required.',
+        'required': 'Team Leader is required.'
+    })
+    # team_leaders = serializers.PrimaryKeyRelatedField(queryset=User.objects.filter(status='Active'),many=True,
+    #     required=True,allow_empty=False)
+    class Meta:
+        model = ProjectMapping
+        fields = ['id','project','team_leaders']
+
+    def validate_project(self, value):
+        try:
+            project = Project.objects.get(
+                id=value,
+                is_deleted=False
+            )
+        except Project.DoesNotExist:
+            raise serializers.ValidationError(
+                f"Project with ID {value} does not exist."
+            )
+
+        # request = self.context.get('request')
+        # user = request.user
+        request = self.context.get('request')
+
+        if not request:
+            raise serializers.ValidationError(
+                "Request context is required."
+            )
+        user = request.user
+        profile_name = (
+            user.profile.name.strip().casefold()
+            if user.profile else ""
+        )
+        if profile_name != 'manager':
+            raise serializers.ValidationError(
+                "Only Manager can create project mapping."
+            )
+        if project.manager_id != user.id:
+            raise serializers.ValidationError(
+                "You are not assigned to this project."
+            )
+        return project.id
+
+    def validate_team_leaders(self, value):
+        team_leader_objects = []
+        for user_id in value:
+            try:
+                user = User.objects.get(
+                    id=user_id,
+                    status='Active'
+                )
+            except User.DoesNotExist:
+                raise serializers.ValidationError(
+                    f"Team Leader with ID {user_id} does not exist or is inactive."
+                )
+            profile_name = (
+                user.profile.name.strip().casefold().replace(" ", "")
+                if user.profile else ""
+            )
+            if profile_name != "teamleader":
+                raise serializers.ValidationError(
+                    f"User with ID {user_id} is not a Team Leader."
+                )
+            team_leader_objects.append(user)
+        return team_leader_objects
+
+    def to_representation(self, instance):
+        project = instance.project
+        project_type = (
+            {
+                'id': project.project_type.id,
+                'name': project.project_type.name,
+                'is_default': project.project_type.is_default
+            }
+            if project.project_type else None
+        )
+        project_status = (
+            {
+                'id': project.project_status.id,
+                'name': project.project_status.name,
+                'is_default': project.project_status.is_default
+            }
+            if project.project_status else None
+        )
+        team_leaders = []
+        for user in instance.team_leaders.select_related('profile').all():
+            profile = (
+                {
+                    'id': user.profile.id,
+                    'name': user.profile.name,
+                    'is_default': user.profile.is_default
+                }
+                if user.profile else None
+            )
+            team_leaders.append({
+                'id': user.id,
+                'first_name': user.first_name,
+                'last_name': user.last_name,
+                'email': user.email,
+                'profile': profile
+            })
+        return {
+            'id': instance.id,
+            'project': {
+                'id': project.id,
+                'project_title': project.project_title,
+                'description': project.description,
+                'project_type': project_type,
+                'project_status': project_status,
+                'start_date': project.start_date,
+                'date_of_completion': project.date_of_completion
+            },
+            'team_leaders': team_leaders
+        }
+
+    # def to_representation(self, instance):
+    #     return {
+    #         'id': instance.id,
+    #         'project': instance.project_id,
+    #         'team_leaders': list(
+    #             instance.team_leaders.values_list('id', flat=True)
+    #         )
+    #     }
+
+
+    # def validate_team_leaders(self, value):
+    #     team_leader_objects = []
+    #     invalid_ids = []
+    #     for user_id in value:
+    #         try:
+    #             user = User.objects.get(
+    #                 id=user_id,
+    #                 status='Active'
+    #             )
+    #         except User.DoesNotExist:
+    #             raise serializers.ValidationError(
+    #                 f"Team Leader with ID {user_id} does not exist or is inactive."
+    #             )
+    #         profile_name = (
+    #             user.profile.name.strip().casefold().replace(" ", "")
+    #             if user.profile else ""
+    #         )
+    #         if profile_name != "teamleader":
+    #             raise serializers.ValidationError(
+    #                 f"User with ID {user_id} is not a Team Leader."
+    #             )
+    #         team_leader_objects.append(user)
+    #     return team_leader_objects
+    # def validate_project(self, value):
+    #     request = self.context.get('request')
+    #     if not request:
+    #         raise serializers.ValidationError(
+    #             "Request context is required."
+    #         )
+    #     user = request.user
+    #     profile_name = (
+    #         user.profile.name.strip().casefold()
+    #         if user.profile else ""
+    #     )
+    #     if profile_name != 'manager':
+    #         raise serializers.ValidationError(
+    #             "Only Manager can create project mapping."
+    #         )
+
+    #     if value.manager_id != user.id:
+    #         raise serializers.ValidationError(
+    #             "You are not assigned to this project."
+    #         )
+
+    #     return value
+
+    # def validate_team_leaders(self, value):
+    #     invalid_ids = []
+    #     for user in value:
+    #         profile_name = (
+    #             user.profile.name.strip().casefold().replace(" ", "")
+    #             if user.profile else ""
+    #         )
+    #         if (
+    #             profile_name != "teamleader"
+    #             or user.status != "Active"
+    #         ):
+    #             invalid_ids.append(user.id)
+    #     if invalid_ids:
+    #         raise serializers.ValidationError({
+    #             "invalid_team_leader_ids": invalid_ids,
+    #             "message": "Only active users with Team Leader profile can be selected."
+    #         })
+    #     return value
+
+    # def validate_team_leaders(self, value):
+    #     invalid_ids = []
+    #     for user in value:
+    #         if (
+    #             user.profile is None
+    #             or user.profile.name.strip().casefold() != 'team leader'
+    #         ):
+    #             invalid_ids.append(user.id)
+
+    #     if invalid_ids:
+    #         raise serializers.ValidationError({
+    #             "invalid_team_leader_ids": invalid_ids,
+    #             "message": "Only users with Team Leader profile can be selected."
+    #         })
+
+    #     return value
+
+    @transaction.atomic
+    def create(self, validated_data):
+        team_leaders = validated_data.pop('team_leaders')
+        mapping = ProjectMapping.objects.create(**validated_data)
+        mapping.team_leaders.set(team_leaders)
+        manager = self.context['request'].user
+        transaction.on_commit(
+            lambda: send_team_leader_project_email(
+                mapping.id,
+                manager.id
+            )
+        )
+        return mapping
 
 
 
@@ -999,6 +1312,24 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
             )
         return value
 
+        
+    def validate_assign_to(self, value):
+        if value.status != 'Active':
+            raise serializers.ValidationError(
+                "Inactive user cannot be assigned a task."
+            )
+        profile_name = (
+            value.profile.name.strip().casefold().replace(" ", "")
+            if value.profile else ""
+        )
+        if profile_name != 'developer':
+            raise serializers.ValidationError(
+                "Tasks can only be assigned to a Developer."
+            )
+
+        return value
+
+
     
     # def validate_assign_by(self, value):    # Assign By validation
 
@@ -1029,12 +1360,10 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
     #     )
 
     def validate(self, attrs):
-
         project = attrs.get(
             'project',
             self.instance.project if self.instance else None
         )
-
         title = attrs.get(
             'title',
             self.instance.title if self.instance else None
@@ -1131,61 +1460,6 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
 
         return data
 
-    # Nested response representation
-    # def to_representation(self, instance):
-    #     data = super().to_representation(instance)
-    #     request = self.context.get('request')
-
-    #     if request and request.method == 'POST':
-    #         data.pop('updated_at', None)
-    #         data.pop('updated_by', None)
-    #     # Task Status details
-    #     data['status'] = {
-    #         'id': instance.status.id,
-    #         'name': instance.status.name,
-    #         'is_default': instance.status.is_default
-    #     } if instance.status else None
-    #     if instance.project:        # Project details
-    #         data['project'] = {
-    #             'id': instance.project.id,
-    #             'project_title': instance.project.project_title,
-    #             'project_type': (instance.project.project_type.name
-    #                 if instance.project.project_type else None
-    #             ),
-    #             # 'project_type': instance.project.project_type,
-    #             # 'project_status': instance.project.project_status,
-    #             'project_status': (
-    #                 instance.project.project_status.name
-    #                 if instance.project.project_status else None
-    #             ),
-    #             'start_date': instance.project.start_date,
-    #             'date_of_completion': instance.project.date_of_completion
-
-    #         }
-    #     else:
-    #         data['project'] = None
-
-    #     # Assign By details
-    #     data['assign_by'] = self.get_user_details(
-    #         instance.assign_by
-    #     )
-
-    #     # Assign To details
-    #     data['assign_to'] = self.get_user_details(
-    #         instance.assign_to
-    #     )
-
-    #     # Created By details
-    #     data['created_by'] = self.get_user_details(
-    #         instance.created_by
-    #     )
-
-    #     # Updated By details
-    #     data['updated_by'] = self.get_user_details(
-    #         instance.modified_by
-    #     )
-
-    #     return data
     
 class TaskCommentSerializer(serializers.ModelSerializer):
     task = serializers.PrimaryKeyRelatedField(

@@ -12,12 +12,11 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
-from .models import User, Client, Project, ProjectAttachment, Profile,ProjectTask,TaskComment,ProjectType,ProjectStatus,TaskStatus
+from .models import User, Client, Project, ProjectAttachment, Profile,ProjectTask,TaskComment,ProjectType,ProjectStatus,TaskStatus,ProjectMapping
 from .serializers import (UserSerializer,ClientSerializer,LoginSerializer,SendOTPSerializer,VerifyOTPSerializer,
-ForgotPasswordSerializer,ResetPasswordSerializer,ProjectSerializer,ProjectAttachmentSerializer,ProfileSerializer,ProjectTaskSerializer,TaskCommentSerializer,ProjectTypeSerializer,ProjectStatusSerializer,TaskStatusSerializer)
-from .utils import validate_user_otp, send_limited_otp
+ForgotPasswordSerializer,ResetPasswordSerializer,ProjectSerializer,ProjectAttachmentSerializer,ProfileSerializer,ProjectTaskSerializer,TaskCommentSerializer,ProjectTypeSerializer,ProjectStatusSerializer,TaskStatusSerializer,ProjectMappingSerializer)
+from .utils import validate_user_otp, send_limited_otp,can_update_project
 import logging
-
 
 def is_admin_or_super_admin(user):
     return (
@@ -63,7 +62,6 @@ def get_accessible_projects(user, queryset):
         return queryset.filter(
             Q(created_by=user) | Q(manager=user)
         ).distinct()
-
     return queryset.none()
 
 def get_accessible_tasks(user, queryset):
@@ -1088,34 +1086,23 @@ class ProjectListCreateAPI(APIView):
             projects = projects.filter(
                 client_user__phone__icontains=client_user_phone
             )
-
         if manager.isdigit():
             projects = projects.filter(manager_id=int(manager))
-
         manager_first_name = request.query_params.get("manager_first_name")
         manager_last_name = request.query_params.get("manager_last_name")
         manager_username = request.query_params.get("manager_username")
         manager_email = request.query_params.get("manager_email")
-
-
         if manager_first_name:
             projects = projects.filter(manager__first_name__icontains=manager_first_name)
-
-
         if manager_last_name:
             projects = projects.filter(manager__last_name__icontains=manager_last_name)
-
-
         if manager_username:
             projects = projects.filter(manager__username__icontains=manager_username)
-
-
         if manager_email:
             projects = projects.filter(manager__email__icontains=manager_email)
 
         paginator = PageNumberPagination()
         paginated_projects = paginator.paginate_queryset(projects, request)
-
         serializer = ProjectSerializer(
             paginated_projects,
             many=True,
@@ -1226,7 +1213,7 @@ class ProjectDetailAPI(APIView):
         return (
             Project.objects
             .filter(is_deleted=False)
-            .exclude(project_status__name__iexact='Inactive')
+            # .exclude(project_status__name__iexact='Inactive')
             # .exclude(project_status='Inactive')
             .prefetch_related('attachments')
         )
@@ -1283,6 +1270,12 @@ class ProjectDetailAPI(APIView):
                 {'error': 'Project not found.'},
                 status=status.HTTP_404_NOT_FOUND
             )
+         # Check project update permission
+        if not can_update_project(request.user, project):
+            return Response(
+                {'error': 'You do not have permission to update this project.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
         serializer = ProjectSerializer(
             project,
             data=request.data,
@@ -1298,45 +1291,116 @@ class ProjectDetailAPI(APIView):
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
-        )         
+        ) 
+
     @transaction.atomic
     def patch(self, request, pk):
-        project = self.get_project(pk,request)
+
+        project = self.get_project(pk, request)
+
         if project is None:
             return Response(
                 {'error': 'Project not found.'},
                 status=status.HTTP_404_NOT_FOUND
             )
-        if not request.data: # project soft delete
+
+        # Project soft delete
+        if not request.data:
+
+            if not is_admin_or_super_admin(request.user):
+                return Response(
+                    {'error': 'You do not have permission to delete this project.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
             project.is_deleted = True
             project.deleted_at = timezone.now()
             project.modified_by = request.user
+
             project.save(
-                update_fields=['is_deleted','modified_by','modified_at'])
+                update_fields=[
+                    'is_deleted',
+                    'deleted_at',
+                    'modified_by',
+                    'modified_at'
+                ]
+            )
+
             return Response(
                 {'message': 'Project deleted successfully.'},
                 status=status.HTTP_200_OK
             )
 
-        # Normal Partial Update
-        serializer = ProjectSerializer(project,data=request.data,partial=True,context={'request': request})
+        # Normal partial update permission
+        if not can_update_project(request.user, project):
+            return Response(
+                {'error': 'You do not have permission to update this project.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        serializer = ProjectSerializer(
+            project,
+            data=request.data,
+            partial=True,
+            context={'request': request}
+        )
+
         if serializer.is_valid():
             project = serializer.save()
+
             response_serializer = ProjectSerializer(
-                project,context={'request': request})
-            
+                project,
+                context={'request': request}
+            )
+
             return Response(response_serializer.data)
 
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
-        )
+        )        
+    # @transaction.atomic
+    # def patch(self, request, pk):
+    #     project = self.get_project(pk,request)
+    #     if project is None:
+    #         return Response(
+    #             {'error': 'Project not found.'},
+    #             status=status.HTTP_404_NOT_FOUND
+    #         )
+    #     if not request.data: # project soft delete
+    #         project.is_deleted = True
+    #         project.deleted_at = timezone.now()
+    #         project.modified_by = request.user
+    #         project.save(
+    #             update_fields=['is_deleted','modified_by','modified_at'])
+    #         return Response(
+    #             {'message': 'Project deleted successfully.'},
+    #             status=status.HTTP_200_OK
+    #         )
+
+    #     # Normal Partial Update
+    #     serializer = ProjectSerializer(project,data=request.data,partial=True,context={'request': request})
+    #     if serializer.is_valid():
+    #         project = serializer.save()
+    #         response_serializer = ProjectSerializer(
+    #             project,context={'request': request})
+            
+    #         return Response(response_serializer.data)
+
+    #     return Response(
+    #         serializer.errors,
+    #         status=status.HTTP_400_BAD_REQUEST
+    #     )
 
     def delete(self, request, pk, attachment_id=None):
-    # Individual attachment delete
+    # Individual attachment hard delete
         if attachment_id is not None:
-            project = self.get_project(pk,request)
-
+            if not is_admin_or_super_admin(request.user):
+                return Response(
+                    {'error': 'You do not have permission to delete this attachment.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            project = self.get_project(pk, request)
             if project is None:
                 return Response(
                     {'error': 'Project not found.'},
@@ -1350,13 +1414,35 @@ class ProjectDetailAPI(APIView):
                     {'error': 'Attachment not found in this project.'},
                     status=status.HTTP_404_NOT_FOUND
                 )
-
             attachment.delete()
-
             return Response(
                 {'message': 'Attachment deleted successfully.'},
                 status=status.HTTP_200_OK
             )
+    # Individual attachment delete
+        # if attachment_id is not None:
+        #     project = self.get_project(pk,request)
+
+        #     if project is None:
+        #         return Response(
+        #             {'error': 'Project not found.'},
+        #             status=status.HTTP_404_NOT_FOUND
+        #         )
+
+        #     try:
+        #         attachment = project.attachments.get(id=attachment_id)
+        #     except ProjectAttachment.DoesNotExist:
+        #         return Response(
+        #             {'error': 'Attachment not found in this project.'},
+        #             status=status.HTTP_404_NOT_FOUND
+        #         )
+
+        #     attachment.delete()
+
+        #     return Response(
+        #         {'message': 'Attachment deleted successfully.'},
+        #         status=status.HTTP_200_OK
+        #     )
 
         # Project soft delete
         project = self.get_project(pk)
@@ -1503,6 +1589,428 @@ class ProjectStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
             status=status.HTTP_200_OK
         )
 
+
+class ProjectMappingListCreateAPI(APIView):
+    permission_classes = [IsAuthenticated]
+    # Common profile helper
+    def get_profile_name(self, user):
+        return (
+            user.profile.name.strip().casefold()
+            if user.profile else ""
+        )
+    # GET: List project mappings
+    def get(self, request):
+        profile_name = self.get_profile_name(request.user)
+        if profile_name not in ["admin", "super admin", "manager"]:
+            return Response(
+                {
+                    "error": "You do not have permission to view project mappings."
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+        mappings = (
+            ProjectMapping.objects
+            .select_related(
+                "project",
+                "project__project_type",
+                "project__project_status",
+                "project__manager"
+            )
+            .prefetch_related(
+                "team_leaders",
+                "team_leaders__profile"
+            )
+            .filter(
+                project__is_deleted=False
+            )
+            .order_by("-id")
+        )
+
+        # Manager can view only their assigned projects
+        if profile_name == "manager":
+            mappings = mappings.filter(
+                project__manager=request.user
+            )
+
+        paginator = PageNumberPagination()
+
+        paginated_mappings = paginator.paginate_queryset(
+            mappings,
+            request
+        )
+
+        serializer = ProjectMappingSerializer(
+            paginated_mappings,
+            many=True,
+            context={"request": request}
+        )
+        return paginator.get_paginated_response(serializer.data)
+
+    # POST: Create project mapping
+    def post(self, request):
+
+        profile_name = self.get_profile_name(request.user)
+
+        if profile_name != "manager":
+            return Response(
+                {
+                    "error": "Only Manager can create project mapping."
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        serializer = ProjectMappingSerializer(
+            data=request.data,
+            context={"request": request}
+        )
+
+        if serializer.is_valid():
+
+            mapping = serializer.save(
+                created_by=request.user,
+                modified_by=request.user
+            )
+
+            response_serializer = ProjectMappingSerializer(
+                mapping,
+                context={"request": request}
+            )
+
+            return Response(
+                {
+                    "message": "Project mapping created successfully.",
+                    "data": response_serializer.data
+                },
+                status=status.HTTP_201_CREATED
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+
+class ProjectMappingDetailAPI(APIView):
+    permission_classes = [IsAuthenticated]
+    # Common profile helper
+    def get_profile_name(self, user):
+        return (
+            user.profile.name.strip().casefold()
+            if user.profile else ""
+        )
+    # Get mapping according to logged-in user
+
+    def get_object(self, request, pk):
+        profile_name = self.get_profile_name(request.user)
+        mappings = (
+            ProjectMapping.objects
+            .select_related(
+                "project",
+                "project__project_type",
+                "project__project_status",
+                "project__manager"
+            )
+            .prefetch_related(
+                "team_leaders",
+                "team_leaders__profile"
+            )
+            .filter(
+                id=pk,
+                project__is_deleted=False
+            )
+        )
+
+        # Manager can access only own assigned project mappings
+        if profile_name == "manager":
+            mappings = mappings.filter(
+                project__manager=request.user
+            )
+
+        elif profile_name not in ["admin", "super admin"]:
+            return None
+
+        return mappings.first()
+
+    # def get_object(self, request, pk):
+    #     profile_name = self.get_profile_name(request.user)
+    #     mappings = (
+    #         ProjectMapping.objects
+    #         .select_related(
+    #             "project",
+    #             "project__project_type",
+    #             "project__project_status",
+    #             "project__manager"
+    #         )
+    #         .prefetch_related(
+    #             "team_leaders",
+    #             "team_leaders__profile"
+    #         )
+    #         .filter(
+    #             id=pk,
+    #             project__is_deleted=False
+    #         )
+    #     )
+
+        # Manager can access only own assigned project mappings
+        if profile_name == "manager":
+            mappings = mappings.filter(
+                project__manager=request.user
+            )
+
+        elif profile_name not in ["admin", "super admin"]:
+            return None
+
+        return get_object_or_404(mappings)
+
+    # GET: Single mapping detail
+    def get(self, request, pk):
+
+        mapping = self.get_object(request, pk)
+
+        if mapping is None:
+            return Response(
+                {
+                    "error": "You do not have permission to view this mapping."
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        serializer = ProjectMappingSerializer(
+            mapping,
+            context={"request": request}
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+    # PUT: Complete update
+    def put(self, request, pk):
+
+        if self.get_profile_name(request.user) != "manager":
+            return Response(
+                {
+                    "error": "Only Manager can update project mapping."
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        mapping = self.get_object(request, pk)
+
+        if mapping is None:
+            return Response(
+                {
+                    "error": "Mapping not found or you do not have permission."
+                },
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = ProjectMappingSerializer(
+            mapping,
+            data=request.data,
+            context={"request": request}
+        )
+
+        if serializer.is_valid():
+
+            updated_mapping = serializer.save(
+                modified_by=request.user
+            )
+
+            response_serializer = ProjectMappingSerializer(
+                updated_mapping,
+                context={"request": request}
+            )
+
+            return Response(
+                {
+                    "message": "Project mapping updated successfully.",
+                    "data": response_serializer.data
+                },
+                status=status.HTTP_200_OK
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    # PATCH: Partial update or hard delete
+    def patch(self, request, pk):
+        if self.get_profile_name(request.user) != "manager":
+            return Response(
+                {
+                    "error": "Only Manager can update or delete project mapping."
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+        mapping = self.get_object(request, pk)
+        if mapping is None:
+            return Response(
+                {
+                    "error": "Mapping not found or you do not have permission."
+                },
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Empty body means delete mapping
+        if not request.data:
+            mapping.delete()
+            return Response(
+                {
+                    "message": "Project mapping deleted successfully."
+                },
+                status=status.HTTP_200_OK
+            )
+
+         # Hard delete entire mapping
+        # if request.data.get("delete") is True:
+
+        #     mapping.delete()
+
+        #     return Response(
+        #         {
+        #             "message": "Project mapping deleted successfully."
+        #         },
+        #         status=status.HTTP_200_OK
+        #     )
+
+        # Normal partial update
+        serializer = ProjectMappingSerializer(
+            mapping,
+            data=request.data,
+            partial=True,
+            context={"request": request}
+        )
+
+        if serializer.is_valid():
+
+            updated_mapping = serializer.save(
+                modified_by=request.user
+            )
+
+            response_serializer = ProjectMappingSerializer(
+                updated_mapping,
+                context={"request": request}
+            )
+
+            return Response(
+                {
+                    "message": "Project mapping updated successfully.",
+                    "data": response_serializer.data
+                },
+                status=status.HTTP_200_OK
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+
+# class ProjectMappingListCreateAPI(APIView):
+#     permission_classes = [IsAuthenticated]
+#     # GET: View project mappings
+#     def get(self, request):
+#         profile_name = (
+#             request.user.profile.name.strip().casefold()
+#             if request.user.profile
+#             else ""
+#         )
+#         # Only Admin, Super Admin and Manager can view mappings
+#         if profile_name not in ["admin", "super admin", "manager"]:
+#             return Response(
+#                 {
+#                     "error": "You do not have permission to view project mappings."
+#                 },
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+#         mappings = (
+#             ProjectMapping.objects
+#             .select_related(
+#                 "project",
+#                 "project__project_type",
+#                 "project__project_status",
+#                 "project__manager"
+#             )
+#             .prefetch_related(
+#                 "team_leaders",
+#                 "team_leaders__profile"
+#             )
+#             .filter(project__is_deleted=False)
+#             .order_by("-id")
+#         )
+
+#         # Manager can view only mappings of their assigned projects
+#         if profile_name == "manager":
+#             mappings = mappings.filter(
+#                 project__manager=request.user
+#             )
+
+#         # Pagination
+#         paginator = PageNumberPagination()
+#         paginated_mappings = paginator.paginate_queryset(
+#             mappings,
+#             request
+#         )
+
+#         serializer = ProjectMappingSerializer(
+#             paginated_mappings,
+#             many=True,
+#             context={"request": request}
+#         )
+
+#         return paginator.get_paginated_response(serializer.data)
+
+#     # POST: Create project mapping
+#     def post(self, request):
+
+#         profile_name = (
+#             request.user.profile.name.strip().casefold()
+#             if request.user.profile
+#             else ""
+#         )
+
+#         # Only Manager can create project mapping
+#         if profile_name != "manager":
+#             return Response(
+#                 {
+#                     "error": "Only Manager can create project mapping."
+#                 },
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+
+#         serializer = ProjectMappingSerializer(
+#             data=request.data,
+#             context={"request": request}
+#         )
+
+#         if serializer.is_valid():
+
+#             mapping = serializer.save(
+#                 created_by=request.user,
+#                 modified_by=request.user
+#             )
+
+#             response_serializer = ProjectMappingSerializer(
+#                 mapping,
+#                 context={"request": request}
+#             )
+
+#             return Response(
+#                 {
+#                     "message": "Project mapping created successfully.",
+#                     "data": response_serializer.data
+#                 },
+#                 status=status.HTTP_201_CREATED
+#             )
+
+#         return Response(
+#             serializer.errors,
+#             status=status.HTTP_400_BAD_REQUEST
+#         )
+
 class TaskStatusListCreateView(generics.ListCreateAPIView):
     queryset = TaskStatus.objects.all().order_by('id')
     serializer_class = TaskStatusSerializer
@@ -1641,9 +2149,7 @@ class InactiveRecordsAPI(APIView): # show the list of inactive users, clients an
 
 class RestoreUserAPI(APIView):
     permission_classes = [AllowAny]
-
     def patch(self, request, ids=None):
-
         # Get IDs from URL or request body
         if ids is not None:
             ids = ids.split(',')
@@ -1718,9 +2224,7 @@ class RestoreUserAPI(APIView):
     
 class RestoreClientAPI(APIView):
     permission_classes = [AllowAny]
-
     def patch(self, request, ids=None):
-
         # Get IDs from URL or request body
         if ids is not None:
             ids = ids.split(',')
@@ -1808,9 +2312,16 @@ class RestoreClientAPI(APIView):
         )
 
 class RestoreProjectAPI(APIView):
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     def patch(self, request, ids=None):
-
+        # Only Admin and Super Admin can restore projects
+        if not is_admin_or_super_admin(request.user):
+            return Response(
+                {
+                    "error": "You do not have permission to restore projects."
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
         # Get IDs from URL or request body
         if ids is not None:
             ids = ids.split(',')
@@ -1823,7 +2334,6 @@ class RestoreProjectAPI(APIView):
                 {"error": "Please provide IDs as a list."},
                 status=status.HTTP_400_BAD_REQUEST
             )
-
         if not ids:
             return Response(
                 {"error": "Please provide at least one project ID."},
@@ -1847,18 +2357,31 @@ class RestoreProjectAPI(APIView):
         restored_ids = list(
             deleted_projects.values_list('id', flat=True)
         )
-
         # Restore deleted projects
         deleted_projects.update(
-            is_deleted=False,
-            deleted_at=None
-        )
+        is_deleted=False
+    )
+
+    # Change project_status from Inactive to Active
+        active_status = ProjectStatus.objects.filter(
+            name__iexact='Active'
+        ).first()
+
+        if active_status:
+            Project.objects.filter(
+                id__in=restored_ids,
+                project_status__name__iexact='Inactive'
+            ).update(project_status=active_status)
+        # deleted_projects.update(
+        #     is_deleted=False,
+        #     deleted_at=None
+        # )
 
         # Change project_status from Inactive to Active
-        Project.objects.filter(
-            id__in=restored_ids,
-            project_status__iexact='Inactive'
-        ).update(project_status='Active')
+        # Project.objects.filter(
+        #     id__in=restored_ids,
+        #     project_status__iexact='Inactive'
+        # ).update(project_status='Active')
 
         # Find projects that are already active
         active_ids = list(

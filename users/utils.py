@@ -1,11 +1,12 @@
 from datetime import timedelta
 import secrets
-
 from django.conf import settings
 from django.contrib.auth.hashers import make_password, check_password
 from django.core.mail import send_mail
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+import logging
+from .models import User,ProjectMapping
 
 # def generate_and_send_otp(user, subject, message_prefix):
 #     otp = f"{secrets.randbelow(900000) + 100000}"
@@ -164,8 +165,89 @@ def generate_unique_username(email):
     while User.objects.filter(username__iexact=username).exists():
         username = f"{base}{counter}"
         counter += 1
-
     return username
+
+def can_update_project(user, project):
+    profile_name = (
+        user.profile.name.strip().casefold()
+        if user.profile else ""
+    )
+    if profile_name in ['super admin', 'admin']:
+        return True
+    if profile_name == 'manager':
+        return project.manager_id == user.id
+    return False
+
+def send_team_leader_project_email(mapping_id, manager_id):
+    try:
+        mapping = ProjectMapping.objects.select_related(
+            'project',
+            'project__project_type',
+            'project__project_status'
+        ).prefetch_related('team_leaders').get(id=mapping_id)
+        project = mapping.project
+        manager = User.objects.get(id=manager_id)
+        for team_leader in mapping.team_leaders.all():
+            if not team_leader.email:
+                logging.warning(
+                    f"Email not available for Team Leader ID {team_leader.id}"
+                )
+                continue
+            team_leader_name = (
+                f"{team_leader.first_name} {team_leader.last_name}"
+            ).strip() or "Team Leader"
+            manager_name = (
+                f"{manager.first_name} {manager.last_name}"
+            ).strip() or manager.email
+            project_type = (
+                project.project_type.name
+                if project.project_type else "Not specified"
+            )
+            project_status = (
+                project.project_status.name
+                if project.project_status else "Not specified"
+            )
+            subject = f"New Project Assigned - {project.project_title}"
+            message = f"""
+Hi {team_leader_name},
+A new project has been assigned to you.
+Project: {project.project_title}
+Description: {project.description or 'Not provided'}
+Type: {project_type}
+Status: {project_status}
+Start Date: {project.start_date}
+Expected Completion: {project.date_of_completion or 'Not specified'}
+Assigned By: {manager_name}
+Please review the project details and coordinate with your Manager for further instructions.
+Best Regards,
+Project Management Team
+"""
+            send_mail(
+                subject=subject,
+                message=message,
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[team_leader.email],
+                fail_silently=False
+            )
+
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "Team Leader project assignment email failed."
+        )
+
+# def can_update_project(user, project):
+#     profile_name = (
+#         user.profile.name.strip().casefold()
+#         if user.profile else ""
+#     )
+#     # Super Admin and Admin can update all projects
+#     if profile_name in ['super admin', 'admin']:
+#         return True
+#     # Manager can update only assigned projects
+#     if profile_name == 'manager':
+#         return project.manager_id == user.id
+
+#     return False
 
 
 

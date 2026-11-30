@@ -145,6 +145,19 @@ class ProjectAttachment(models.Model):
     def __str__(self):
         return self.file.name
 
+class ProjectMapping(BaseModel):
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name='project_mappings'
+    )
+    team_leaders = models.ManyToManyField(
+        User,
+        related_name='mapped_projects',
+        blank=True
+    )
+    def __str__(self):
+        return f"Mapping for Project {self.project_id}"
 
 
 class ProjectTask(BaseModel):
