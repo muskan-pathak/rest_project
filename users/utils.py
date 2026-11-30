@@ -7,45 +7,18 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 import logging
 from .models import User,ProjectMapping
-
-# def generate_and_send_otp(user, subject, message_prefix):
-#     otp = f"{secrets.randbelow(900000) + 100000}"
-#     now = timezone.now()
-
-#     user.otp_hash = make_password(otp)
-#     user.otp_created_at = now
-#     user.otp_expires_at = now + timedelta(minutes=5)
-#     user.otp_is_used = False
-
-#     user.save(update_fields=[
-#         "otp_hash",
-#         "otp_created_at",
-#         "otp_expires_at",
-#         "otp_is_used",
-#     ])
-
-#     send_mail(
-#         subject=subject,
-#         message=f"{message_prefix}{otp}. It expires in 5 minutes.",
-#         from_email=settings.DEFAULT_FROM_EMAIL,
-#         recipient_list=[user.email],
-#         fail_silently=False,
-#     )
-
+from django.db.models import Q
 def generate_and_send_otp(user, subject, message_prefix):
     otp = f"{secrets.randbelow(900000) + 100000}"
     now = timezone.now()
-
     user.otp_hash = make_password(otp)
     user.otp_created_at = now
     user.otp_expires_at = now + timedelta(minutes=5)
-
     user.save(update_fields=[
         "otp_hash",
         "otp_created_at",
         "otp_expires_at",
     ])
-
     send_mail(
         subject=subject,
         message=f"{message_prefix}{otp}. It expires in 5 minutes.",
@@ -53,7 +26,6 @@ def generate_and_send_otp(user, subject, message_prefix):
         recipient_list=[user.email],
         fail_silently=False,
     )
-
 def validate_user_otp(user, otp):
     if (
         not user.otp_hash
@@ -66,7 +38,6 @@ def validate_user_otp(user, otp):
 
 def send_limited_otp(user, subject, message):
     now = timezone.now()
-
     # Start a new 12-hour window
     if (
         user.otp_request_window_start is None
@@ -85,83 +56,17 @@ def send_limited_otp(user, subject, message):
 
     # Send OTP
     generate_and_send_otp(user, subject, message)
-
     # Increase count after successful send
     user.otp_request_count += 1
-
     user.save(update_fields=[
         "otp_request_count",
         "otp_request_window_start",
     ])
 
-
-# def validate_user_otp(user, otp):
-#     if (
-#         not user.otp_hash
-#         or not user.otp_expires_at
-#         or user.otp_is_used
-#         or user.otp_expires_at <= timezone.now()
-#     ):
-#         return False
-
-#     return check_password(otp, user.otp_hash)
-
-
-
-
-
-
-# def send_limited_otp(user, subject, message):
-#     now = timezone.now()
-
-#     # Check whether the user is already blocked
-#     if user.otp_blocked_until and now < user.otp_blocked_until:
-#         raise ValidationError(
-#             "You have exceeded the maximum number of OTP requests. "
-#             "Please try again after 12 hours."
-#         )
-
-#     # Start a new 12-hour window when needed
-#     if (
-#         user.otp_request_window_start is None
-#         or now >= user.otp_request_window_start + timedelta(hours=12)
-#     ):
-#         user.otp_request_count = 0
-#         user.otp_request_window_start = now
-#         user.otp_blocked_until = None
-
-#     # Block requests after 3 successful sends
-#     if user.otp_request_count >= 3:
-#         user.otp_blocked_until = now + timedelta(hours=12)
-#         user.save(update_fields=[
-#             "otp_request_count",
-#             "otp_request_window_start",
-#             "otp_blocked_until",
-#         ])
-#         raise ValidationError(
-#             "You have exceeded the maximum number of OTP requests. "
-#             "Please try again after 12 hours."
-#         )
-
-#     # Send OTP and count the successful send
-#     generate_and_send_otp(user, subject, message)
-
-#     user.otp_request_count += 1
-#     user.save(update_fields=[
-#         "otp_request_count",
-#         "otp_request_window_start",
-#         "otp_blocked_until",
-#     ])
-
-
 def generate_unique_username(email):
-    """Build a unique username from the part of the email before '@'."""
-    from .models import User
-
-    base = email.split("@")[0][:140]
+    base = email.split("@")[0][:140] # build a unique username from the part of the email before @
     username = base
     counter = 1
-
     while User.objects.filter(username__iexact=username).exists():
         username = f"{base}{counter}"
         counter += 1
@@ -235,19 +140,29 @@ Project Management Team
             "Team Leader project assignment email failed."
         )
 
-# def can_update_project(user, project):
-#     profile_name = (
-#         user.profile.name.strip().casefold()
-#         if user.profile else ""
-#     )
-#     # Super Admin and Admin can update all projects
-#     if profile_name in ['super admin', 'admin']:
-#         return True
-#     # Manager can update only assigned projects
-#     if profile_name == 'manager':
-#         return project.manager_id == user.id
+def is_admin_or_super_admin(user):
+    return (
+        user.profile is not None
+        and user.profile.name.strip().casefold()
+        in ['admin', 'super admin']
+    )
+def is_super_admin(user):
+    return (
+        user.profile is not None
+        and user.profile.name.strip().casefold() == 'super admin'
+    )
 
-#     return False
+def is_admin(user):
+    return (
+        user.profile is not None
+        and user.profile.name.strip().casefold() == 'admin'
+    )
 
+def exclude_super_admin_created(queryset, field='created_by'):
+    return queryset.filter(
+        Q(**{f'{field}__isnull': True}) |
+        Q(**{f'{field}__profile__isnull': True}) |
+        ~Q(**{f'{field}__profile__name__iexact': 'Super Admin'})
+    )
 
 

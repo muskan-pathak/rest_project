@@ -84,29 +84,15 @@ class Client(BaseModel):
         null=True, blank=True
     )
 
-
     def __str__(self):
         return f"{self.first_name} {self.last_name}"
 
 
 class Project(BaseModel):
-    # PROJECT_TYPE_CHOICE = [
-    #     ('Web Development','Web Development'),
-    #     ('Mobile App', 'Mobile App'),
-    #     ('Software', 'Software'),
-    #     ('Design','Design'),]
-    
-    # PROJECT_STATUS_CHOICES = [
-    #     ('Active', 'Active'),
-    #     ('Inactive', 'Inactive'),
-    #     ('Pending', 'Pending'),
-    #     ('In Progress', 'In Progress'),
-    #     ('Completed', 'Completed'),]
-    
     project_title = models.CharField(max_length= 100,null=True, blank=True)
     project_type = models.ForeignKey('ProjectType',on_delete=models.PROTECT,related_name='projects',null=True,blank=True)
     description = models.TextField(null = True,blank=True)
-    start_date = models.DateField(auto_now_add=True, null=True, blank=True)
+    start_date = models.DateField(null=True, blank=True)
     date_of_completion = models.DateField(null=True, blank=True)
     project_status = models.ForeignKey('ProjectStatus',on_delete=models.PROTECT,related_name='projects',null=True,blank=True)  
     client = models.ForeignKey( # project kis client ke liye h
@@ -141,18 +127,13 @@ class ProjectAttachment(models.Model):
     file = models.FileField(upload_to='project_attachments/')
     file_name = models.CharField(max_length=250,null=True,blank=True)
 
-
     def __str__(self):
         return self.file.name
 
 class ProjectMapping(BaseModel):
-    project = models.ForeignKey(
-        Project,
-        on_delete=models.CASCADE,
-        related_name='project_mappings'
-    )
-    team_leaders = models.ManyToManyField(
-        User,
+    project = models.ForeignKey(Project,on_delete=models.CASCADE,
+        null=True,blank=True,related_name='project_mappings')
+    team_leaders = models.ManyToManyField(User,
         related_name='mapped_projects',
         blank=True
     )
@@ -160,27 +141,15 @@ class ProjectMapping(BaseModel):
         return f"Mapping for Project {self.project_id}"
 
 
-class ProjectTask(BaseModel):
-    # STATUS_CHOICES = [
-    #     ('Pending', 'Pending'),
-    #     ('In Progress', 'In Progress'),
-    #     ('Completed', 'Completed'),
-    #     ('On Hold', 'On Hold'),
-    #     ('Cancelled', 'Cancelled'),]
-    
+class ProjectTask(BaseModel): 
     project = models.ForeignKey('Project',on_delete=models.PROTECT,related_name='tasks',null=True,blank=True)
     assign_by = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_by_tasks',null=True,blank=True)            
     assign_to = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_tasks',null=True,blank=True)
     title = models.CharField(max_length=200, null=True, blank=True)
     description = models.TextField(null=True, blank=True)
-    # status = models.CharField(max_length=20,choices=STATUS_CHOICES,default='Pending',null=True,blank=True)
     status = models.ForeignKey('TaskStatus',on_delete=models.PROTECT,related_name='tasks',null=True,blank=True)
     deadline_date = models.DateField(null=True, blank=True)
     completion_date = models.DateField(null=True, blank=True)
-    # created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
-    # created_by = models.ForeignKey('User',on_delete=models.PROTECT,related_name='created_tasks',null=True,blank=True)
-    # updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
-    # updated_by = models.ForeignKey('User',on_delete=models.PROTECT,related_name='updated_tasks',null=True,blank=True)
     is_deleted = models.BooleanField(default=False)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['project', 'title'],name='unique_task_title_per_project')]
