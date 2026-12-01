@@ -142,9 +142,9 @@ class ProjectMapping(BaseModel):
 
 
 class ProjectTask(BaseModel): 
-    project = models.ForeignKey('Project',on_delete=models.PROTECT,related_name='tasks',null=True,blank=True)
-    assign_by = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_by_tasks',null=True,blank=True)            
-    assign_to = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_tasks',null=True,blank=True)
+    project = models.ForeignKey('Project',on_delete=models.PROTECT,related_name='tasks',null=True,blank=True) 
+    assign_to = models.ManyToManyField(User,related_name='assigned_tasks',blank=True)         
+    # assign_to = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_tasks',null=True,blank=True)
     title = models.CharField(max_length=200, null=True, blank=True)
     description = models.TextField(null=True, blank=True)
     status = models.ForeignKey('TaskStatus',on_delete=models.PROTECT,related_name='tasks',null=True,blank=True)

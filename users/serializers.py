@@ -39,6 +39,56 @@ class ProfileIdOrNameField(serializers.RelatedField):
     def to_representation(self, value):
         return value.pk
 
+class StrictIntegerField(serializers.IntegerField):
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            raise serializers.ValidationError(
+                "A valid integer is required."
+            )
+        return super().to_internal_value(data)
+
+class DeveloperPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
+    def to_internal_value(self, data):
+        pk = self.pk_field.to_internal_value(data)
+        try:
+            user = self.get_queryset().get(pk=pk)
+        except User.DoesNotExist:
+            raise serializers.ValidationError(
+                f'User with ID "{pk}" does not exist.'
+            )
+        if user.status != 'Active':
+            raise serializers.ValidationError(
+                f'User with ID "{pk}" is inactive.'
+            )
+        profile_name = (
+            user.profile.name.strip().casefold().replace(" ", "")
+            if user.profile else ""
+        )
+        if profile_name not in ['developer', 'teamleader']:
+            raise serializers.ValidationError(
+                "Tasks can only be assigned to Developer or Team Leader users."
+            )
+        return user
+
+# class DeveloperPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
+#     def to_internal_value(self, data):
+#         pk = self.pk_field.to_internal_value(data)
+#         try:
+#             user = self.get_queryset().get(pk=pk)
+#         except User.DoesNotExist:
+#             raise serializers.ValidationError(
+#                 f'Developer with ID "{pk}" does not exist.'
+#             )
+#         profile_name = (
+#             user.profile.name.strip().casefold()
+#             if user.profile else ""
+#         )
+#         if profile_name != "developer":
+#             raise serializers.ValidationError(
+#                 "Task can only be assigned to Developer users."
+#             )
+#         return user
+
 
 class UserSerializer(serializers.ModelSerializer):
     profile = serializers.PrimaryKeyRelatedField(
@@ -404,25 +454,37 @@ class ClientSerializer(serializers.ModelSerializer):
         }
 
 class ProjectSerializer(serializers.ModelSerializer):
-    manager = serializers.IntegerField(write_only=True)
+    manager = serializers.PrimaryKeyRelatedField(queryset=User.objects.all(),required=False,
+    allow_null=True,pk_field=StrictIntegerField(),
+    error_messages={
+        'incorrect_type': 'Manager must be an integer ID.',
+        'does_not_exist': 'Manager with ID "{pk_value}" does not exist. Please enter a valid manager ID.'})
     project_type = serializers.PrimaryKeyRelatedField(queryset=ProjectType.objects.all(),
-    required=False,allow_null=True)
-    project_status = serializers.PrimaryKeyRelatedField(
-        queryset=ProjectStatus.objects.all(),
-        required=False,
-        allow_null=True
-    )
- 
+    required=False,allow_null=True,pk_field=StrictIntegerField(),
+    error_messages={
+        'incorrect_type': 'Project Type must be an integer ID.',
+        'does_not_exist': 'Project Type with ID "{pk_value}" does not exist. Please enter a valid project type ID.'})
+    project_status = serializers.PrimaryKeyRelatedField(queryset=ProjectStatus.objects.all(),
+    required=False,allow_null=True,pk_field=StrictIntegerField(),
+    error_messages={
+        'incorrect_type': 'Project Status must be an integer ID.',
+        'does_not_exist': 'Project Status with ID "{pk_value}" does not exist. Please enter a valid project status ID.'
+    }
+)
+
+    # manager = serializers.PrimaryKeyRelatedField(queryset=User.objects.all(),pk_field=StrictIntegerField())
+    # project_type = serializers.PrimaryKeyRelatedField(queryset=ProjectType.objects.all(),required=False,allow_null=True,
+    # pk_field=StrictIntegerField())
+    # project_status = serializers.PrimaryKeyRelatedField(queryset=ProjectStatus.objects.all(),required=False,allow_null=True,
+    # pk_field=StrictIntegerField())
     attachments = serializers.SerializerMethodField(read_only=True)
     created_by = serializers.SerializerMethodField()
     modified_by = serializers.SerializerMethodField()
-
     new_attachments = serializers.ListField( # list field  use so that multiple file  can be uploaded
         child=serializers.FileField(), 
         required=False,
         write_only=True
     )
-
     delete_attachment_ids = serializers.ListField(
         child=serializers.IntegerField(),
         required=False,
@@ -498,14 +560,16 @@ class ProjectSerializer(serializers.ModelSerializer):
                     "is_default": instance.manager.profile.is_default
                 } if instance.manager.profile else None
             }
+
         ordered_data = {}
         for key, value in data.items():
-            ordered_data[key] = value
-
-            if key == 'client_user':
+            if key == 'manager':
                 ordered_data['manager'] = manager_data
+            else:
+                ordered_data[key] = value
 
         return ordered_data
+    
     def validate_project_title(self, value):
         if value and value.strip():
             projects= Project.objects.filter(project_title__iexact=value.strip())
@@ -879,29 +943,25 @@ class ProjectMappingSerializer(serializers.ModelSerializer):
         )
         return mapping
 
-
-
 class ProjectTaskSerializer(serializers.ModelSerializer):
-    project = serializers.PrimaryKeyRelatedField(    # Input mein ID accept hongi
-        queryset=Project.objects.all(),required=True)
-
-    assign_by = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.all(),required=True)
-
-    assign_to = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.all(),required=True )
-
+    # project = serializers.PrimaryKeyRelatedField(    # Input mein ID accept hongi
+    #     queryset=Project.objects.all(),required=True)
+    project = serializers.PrimaryKeyRelatedField(queryset=Project.objects.all(),required=True,
+    pk_field=StrictIntegerField(),
+    error_messages={
+        'incorrect_type': 'Project must be an integer ID.',
+        'does_not_exist': 'Project with ID "{pk_value}" does not exist. Please enter a valid project ID.' })
+    assign_to = DeveloperPrimaryKeyRelatedField(queryset=User.objects.all(),many=True,
+    required=False,pk_field=StrictIntegerField())
+    # assign_to = serializers.PrimaryKeyRelatedField(
+    #     queryset=User.objects.all(),required=True )
     title = serializers.CharField(required=True,allow_blank=False,allow_null=False)
     description = serializers.CharField(required=True,allow_blank=False,allow_null=False) 
-    # status = serializers.CharField(required=False)
-    # status = serializers.PrimaryKeyRelatedField(queryset=TaskStatus.objects.all(),required=False,allow_null=True)
-    status = serializers.PrimaryKeyRelatedField(queryset=TaskStatus.objects.all(),
-    required=False,allow_null=True,
+    status = serializers.PrimaryKeyRelatedField(queryset=TaskStatus.objects.all(),required=False,
+    allow_null=True, pk_field=StrictIntegerField(),
     error_messages={
         'incorrect_type': 'Status must be an integer ID.',
-        'does_not_exist': 'Task Status with ID "{pk_value}" does not exist. Please enter a valid status ID.'
-    }
-)
+        'does_not_exist': 'Task Status with ID "{pk_value}" does not exist. Please enter a valid status ID.'})   
     updated_at = serializers.DateTimeField(
     source='modified_at',
     read_only=True)
@@ -909,7 +969,7 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProjectTask
         fields = ['id','title','description','status','deadline_date',
-                  'completion_date','is_deleted','project','assign_by','assign_to',
+                  'completion_date','is_deleted','project','assign_to',
                   'created_at','created_by','updated_at','updated_by',]
             
         read_only_fields = ['id','is_deleted','created_at','created_by',
@@ -918,7 +978,6 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
 
     def validate_title(self, value):  # Title validation
         value = value.strip()
-
         if not value:
             raise serializers.ValidationError(
                 "Task title is required."
@@ -928,7 +987,6 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
 
     def validate_description(self, value):  # Description validation
         value = value.strip()
-
         if not value:
             raise serializers.ValidationError(
                 "Task description is required."
@@ -936,37 +994,71 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
 
         return value
 
-    def validate_assign_by(self, value):
-        if value.status != 'Active':
-            raise serializers.ValidationError(
-                "Inactive user cannot assign a task."
+    # def validate_assign_by(self, value):
+    #     if value.status != 'Active':
+    #         raise serializers.ValidationError(
+    #             "Inactive user cannot assign a task."
+    #         )
+    #     if (
+    #         value.profile is None
+    #         or value.profile.name.strip().casefold()
+    #         not in ['super admin', 'admin', 'manager', 'team leader']
+    #     ):
+    #         raise serializers.ValidationError(
+    #             "Only Super Admin, Admin, Manager or Team Leader can assign tasks."
+    #         )
+    #     return value
+
+    def validate_assign_to(self, value):
+        for user in value:
+            if user.status != 'Active':
+                raise serializers.ValidationError(
+                    f"User with ID {user.id} is inactive."
+                )
+            profile_name = (
+                user.profile.name.strip().casefold().replace(" ", "")
+                if user.profile else ""
             )
-        if (
-            value.profile is None
-            or value.profile.name.strip().casefold()
-            not in ['super admin', 'admin', 'manager', 'team leader']
-        ):
-            raise serializers.ValidationError(
-                "Only Super Admin, Admin, Manager or Team Leader can assign tasks."
-            )
+            if profile_name not in ['developer', 'teamleader']:
+                raise serializers.ValidationError(
+                    "Tasks can only be assigned to Developer or Team Leader users."
+                )
         return value
+
+    # def validate_assign_to(self, value):
+    #     for user in value:
+    #         if user.status != 'Active':
+    #             raise serializers.ValidationError(
+    #                 f"Developer with ID {user.id} is inactive."
+    #             )
+    #         profile_name = (
+    #             user.profile.name.strip().casefold().replace(" ", "")
+    #             if user.profile else ""
+    #         )
+    #         if profile_name != 'developer':
+    #             raise serializers.ValidationError(
+    #                 "Tasks can only be assigned to a Developer."
+    #             )
+
+    #     return value
 
         
-    def validate_assign_to(self, value):
-        if value.status != 'Active':
-            raise serializers.ValidationError(
-                "Inactive user cannot be assigned a task."
-            )
-        profile_name = (
-            value.profile.name.strip().casefold().replace(" ", "")
-            if value.profile else ""
-        )
-        if profile_name != 'developer':
-            raise serializers.ValidationError(
-                "Tasks can only be assigned to a Developer."
-            )
+    # def validate_assign_to(self, value):
+    #     if value.status != 'Active':
+    #         raise serializers.ValidationError(
+    #             "Inactive user cannot be assigned a task."
+    #         )
+    #     profile_name = (
+    #         value.profile.name.strip().casefold().replace(" ", "")
+    #         if value.profile else ""
+    #     )
+    #     if profile_name != 'developer':
+    #         raise serializers.ValidationError(
+    #             "Tasks can only be assigned to a Developer."
+    #         )
 
-        return value
+    #     return value
+
 
     def validate(self, attrs):
         project = attrs.get(
@@ -977,17 +1069,51 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
             'title',
             self.instance.title if self.instance else None
         )
+
         request = self.context.get('request')
         profile_name = (
             request.user.profile.name.strip().casefold().replace(" ", "")
             if request and request.user.profile else ""
         )
-        # Teamleader can create/update tasks only in mapped projects
+
+        # Developer and assigned Team Leader can update only limited fields
+        if self.instance and profile_name in ['developer', 'teamleader']:
+
+            is_full_access_teamleader = False
+
+            if profile_name == 'teamleader':
+                is_mapped = ProjectMapping.objects.filter(
+                    project=self.instance.project,
+                    team_leaders=request.user
+                ).exists()
+
+                is_full_access_teamleader = (
+                    self.instance.created_by_id == request.user.id
+                    and is_mapped
+                )
+
+            if not is_full_access_teamleader:
+                allowed_fields = {
+                    'description',
+                    'status',
+                    'completion_date'
+                }
+
+                invalid_fields = set(attrs.keys()) - allowed_fields
+
+                if invalid_fields:
+                    raise serializers.ValidationError({
+                        field: 'You do not have permission to update this field.'
+                        for field in invalid_fields
+                    })
+
+        # Team Leader can create/update tasks only in mapped projects
         if profile_name == 'teamleader' and project:
             is_mapped = ProjectMapping.objects.filter(
                 project=project,
                 team_leaders=request.user
             ).exists()
+
             if not is_mapped:
                 raise serializers.ValidationError({
                     'project': 'You are not assigned to this project.'
@@ -1018,6 +1144,58 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
                 })
 
         return attrs
+
+
+    # def validate(self, attrs):
+    #     project = attrs.get(
+    #         'project',
+    #         self.instance.project if self.instance else None
+    #     )
+    #     title = attrs.get(
+    #         'title',
+    #         self.instance.title if self.instance else None
+    #     )
+    #     request = self.context.get('request')
+    #     profile_name = (
+    #         request.user.profile.name.strip().casefold().replace(" ", "")
+    #         if request and request.user.profile else ""
+    #     )
+    #     # Teamleader can create/update tasks only in mapped projects
+    #     if profile_name == 'teamleader' and project:
+    #         is_mapped = ProjectMapping.objects.filter(
+    #             project=project,
+    #             team_leaders=request.user
+    #         ).exists()
+    #         if not is_mapped:
+    #             raise serializers.ValidationError({
+    #                 'project': 'You are not assigned to this project.'
+    #             })
+
+    #     # Project Start Date validation - only during CREATE
+    #     if not self.instance and project:
+    #         from django.utils import timezone
+
+    #         if project.start_date and project.start_date > timezone.localdate():
+    #             raise serializers.ValidationError({
+    #                 'project': 'Project start date cannot be after task creation date.'
+    #             })
+
+    #     # Unique title validation
+    #     if project and title:
+    #         queryset = ProjectTask.objects.filter(
+    #             project=project,
+    #             title__iexact=title
+    #         )
+
+    #         if self.instance:
+    #             queryset = queryset.exclude(id=self.instance.id)
+
+    #         if queryset.exists():
+    #             raise serializers.ValidationError({
+    #                 'title': 'This task title already exists in this project.'
+    #             })
+
+    #     return attrs
     def get_user_details(self, user):
         if not user:
             return None
@@ -1070,11 +1248,9 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
         else:
             data['project'] = None
 
-        # Assign By details
-        data['assign_by'] = self.get_user_details(instance.assign_by)
-
         # Assign To details
-        data['assign_to'] = self.get_user_details(instance.assign_to)
+        data['assign_to'] = [self.get_user_details(user)for user in instance.assign_to.all()]
+        # data['assign_to'] = self.get_user_details(instance.assign_to)
 
         # Created By details
         data['created_by'] = self.get_user_details(instance.created_by)
