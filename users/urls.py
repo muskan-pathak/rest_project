@@ -1,7 +1,7 @@
 from django.urls import path
 from .views import (UserListCreateAPI,UserDetailAPI,LoginAPIView,SendOTPAPIView,VerifyOTPAPIView,ForgotPasswordAPIView,ResetPasswordAPIView,
 ClientListCreateAPI, ClientDetailAPI,ProjectListCreateAPI,ProjectDetailAPI,ProfileListCreateView,
-ProfileDetailView,ProfileUsersByIdView,ProfileUsersByNameView,RestoreUserAPI,RestoreClientAPI,RestoreProjectAPI,ProjectTaskListCreateAPI,ProjectTaskDetailAPI,TaskCommentListCreateAPI,TaskCommentDetailAPI,ProjectTypeListCreateView,ProjectTypeDetailView,ProjectStatusListCreateView,ProjectStatusDetailView,TaskStatusListCreateView,TaskStatusDetailView,ProjectMappingListCreateAPI,ProjectMappingDetailAPI)  
+ProfileDetailView,ProfileUsersByIdView,ProfileUsersByNameView,RestoreUserAPI,RestoreClientAPI,RestoreProjectAPI,ProjectTaskListCreateAPI,ProjectTaskDetailAPI,TaskCommentListCreateAPI,TaskCommentDetailAPI,ProjectTypeListCreateView,ProjectTypeDetailView,ProjectStatusListCreateView,ProjectStatusDetailView,TaskStatusListCreateView,TaskStatusDetailView,ProjectMappingListCreateAPI,ProjectMappingDetailAPI,ProjectPercentageAPI)  
 
 urlpatterns = [
     path('users/', UserListCreateAPI.as_view(), name='user-list-create'),
@@ -39,7 +39,7 @@ urlpatterns = [
     path('task-statuses/<int:pk>/', TaskStatusDetailView.as_view(), name='task-status-detail'),
     path("project-mapping/",ProjectMappingListCreateAPI.as_view(),name="project-mapping-list-create"),
     path("project-mapping/<int:pk>/",ProjectMappingDetailAPI.as_view(),name="project-mapping-detail"),
-
+    path('projects/<int:project_id>/percentage/',ProjectPercentageAPI.as_view(),name='project-percentage'),
 ]
      
     

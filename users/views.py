@@ -356,24 +356,44 @@ class LoginAPIView(APIView):
         password = serializer.validated_data["password"]
 
         try:
-            user = User.objects.get(email=email, status="Active")
+            user = User.objects.get(email=email)
         except User.DoesNotExist:
             return Response(
-                {"error": "Invalid email or password"},
+                {"error": "Invalid email"},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
-
-        user = authenticate(
-            request,
-            username=user.username,
-            password=password,
-        )
-
-        if user is None:
+        if user.status != "Active":
             return Response(
-                {"error": "Invalid email or password"},
+                {"error": "Your account is inactive"},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
+        authenticated_user = authenticate(
+        request,
+        username=user.username,
+        password=password,)
+
+        if authenticated_user is None:
+            return Response(
+                {"error": "Invalid password"},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        user = authenticated_user
+    
+
+        
+
+        # user = authenticate(
+        #     request,
+        #     username=user.username,
+        #     password=password,
+        # )
+
+        # if user is None:
+        #     return Response(
+        #         {"error": "Invalid email or password"},
+        #         status=status.HTTP_401_UNAUTHORIZED,
+        #     )
         refresh = RefreshToken.for_user(user)
         return Response(
     {"message": "Login successful",
@@ -914,7 +934,7 @@ class ProjectListCreateAPI(APIView):
             for word in search.split():
                 projects = projects.filter(
                     Q(project_title__icontains=word) |
-                    Q(project_type__icontains=word) |
+                    Q(project_type__name__icontains=word) |
                     Q(description__icontains=word) |
                     Q(client__first_name__icontains=word) |
                     Q(client__last_name__icontains=word) |
@@ -940,7 +960,7 @@ class ProjectListCreateAPI(APIView):
             projects = projects.filter(project_title__icontains=project_title)
 
         if project_type:
-            projects = projects.filter(project_type__icontains=project_type)
+            projects = projects.filter(project_type__name__icontains=project_type)
 
         if description:
             projects = projects.filter(description__icontains=description)
@@ -2076,9 +2096,10 @@ class ProjectTaskListCreateAPI(APIView):
             .filter(is_deleted=False)
             .select_related('project','project__project_type','project__project_status','status',
                 'created_by__profile','modified_by__profile')
-            .prefetch_related(
-                'assign_to__profile'
-            )
+            .select_related('assign_to__profile')
+            # .prefetch_related(
+            #     'assign_to__profile'
+            # )
             .order_by('-id')
         )
 
@@ -2157,6 +2178,75 @@ class ProjectTaskListCreateAPI(APIView):
             status=status.HTTP_400_BAD_REQUEST
         )
 
+class ProjectPercentageAPI(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request, project_id):
+        profile_name = (
+    request.user.profile.name.strip().casefold()
+    if request.user.profile else ""
+)
+        if profile_name not in ['super admin', 'admin', 'manager']:
+            return Response({
+                'error': 'You do not have permission to view project percentage.'
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        accessible_projects = get_accessible_projects(
+            request.user,
+            Project.objects.filter(is_deleted=False)
+        )
+
+        project = get_object_or_404(
+            accessible_projects,
+            id=project_id
+)
+        # project = get_object_or_404(Project, id=project_id)
+        completed_tasks = ProjectTask.objects.filter(
+            project=project,
+            status__name='Completed',
+            is_deleted=False
+        ).count()
+        total_tasks = ProjectTask.objects.filter(
+            project=project,
+            is_deleted=False
+        ).count()
+        percentage = round(
+            (completed_tasks / total_tasks) * 100, 2
+        ) if total_tasks else 0
+
+        return Response({'total_tasks': total_tasks,'completed_tasks': completed_tasks,
+                    'completion_percentage': percentage
+                    }, status=status.HTTP_200_OK)
+
+
+        # return Response({
+        #     'progress': {
+        #         'total_tasks': total_tasks,
+        #         'completed_tasks': completed_tasks,
+        #         'completion_percentage': percentage
+        #     },
+        #     'project': ProjectSerializer(
+        #         project,
+        #         context={'request': request}
+        #     ).data
+        # }, status=status.HTTP_200_OK)
+
+        # return Response({
+        #     'project': ProjectSerializer(
+        #         project,
+        #         context={'request': request}
+        #     ).data,
+        #     'total_tasks': total_tasks,
+        #     'completed_tasks': completed_tasks,
+        #     'completion_percentage': percentage
+        # }, status=status.HTTP_200_OK)
+
+        # return Response({
+        #     'project_id': project_id,
+        #     'total_tasks': total_tasks,
+        #     'completed_tasks': completed_tasks,
+        #     'completion_percentage': percentage
+        # }, status=status.HTTP_200_OK)
+
 class ProjectTaskDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
     def has_task_modify_permission(self, user, task):
@@ -2187,11 +2277,13 @@ class ProjectTaskDetailAPI(APIView):
                 return True
 
             # Assigned Team Leader can update limited fields
-            return task.assign_to.filter(id=user.id).exists()
+            # return task.assign_to.filter(id=user.id).exists()
+            return task.assign_to_id == user.id
 
         # Assigned Developer can update limited fields
         if profile_name == 'developer':
-            return task.assign_to.filter(id=user.id).exists()
+            return task.assign_to_id == user.id
+            # return task.assign_to.filter(id=user.id).exists()
 
         return False
 
@@ -2243,8 +2335,8 @@ class ProjectTaskDetailAPI(APIView):
                 'status',
                 'created_by__profile',
                 'modified_by__profile'
-            ).prefetch_related(
-                'assign_to__profile'
+            ).select_related(
+             'assign_to__profile'
             )
 
             tasks = get_accessible_tasks(request.user, tasks)
@@ -2427,7 +2519,7 @@ def can_access_task_comments(user, task):
     if task.created_by_id == user.id:
         return True
 
-    if task.assign_to.filter(id=user.id).exists():
+    if task.assign_to.id==user.id:
         return True
 
     return False
