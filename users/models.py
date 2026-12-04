@@ -135,8 +135,10 @@ class ProjectMapping(BaseModel):
         null=True,blank=True,related_name='project_mappings')
     team_leaders = models.ManyToManyField(User,
         related_name='mapped_projects',
-        blank=True
-    )
+        blank=True)
+    developers = models.ManyToManyField(User,
+    related_name='mapped_developer_projects',blank=True)
+     
     def __str__(self):
         return f"Mapping for Project {self.project_id}"
 

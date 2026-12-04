@@ -62,6 +62,11 @@ def get_accessible_projects(user, queryset):
             Q(manager=user) |
             Q(project_mappings__team_leaders=user)
         ).distinct()
+    if profile_name == 'developer':
+        return queryset.filter(
+            project_mappings__developers=user
+        ).distinct()
+    return queryset.none()
    
 
 def get_accessible_tasks(user, queryset):
@@ -220,7 +225,7 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
 class UserDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
     def get_user(self, pk, request):
-        users = User.objects.filter(pk=pk)
+        users = User.objects.filter(pk=pk,status='Active')
         if is_super_admin(request.user):
             pass
         elif is_admin(request.user):
@@ -290,7 +295,8 @@ class UserDetailAPI(APIView):
             )
 
         is_admin = is_admin_or_super_admin(request.user)
-        if not request.data:
+        # if not request.data:
+        if request.data.get('action') == 'delete':
             if not is_admin:
                 return Response(
                     {"error": "You are not allowed to delete your account."},
@@ -869,20 +875,59 @@ class ProjectListCreateAPI(APIView):
         return (
             Project.objects
             .filter(is_deleted=False)
-            .exclude(project_status__name__iexact='Inactive')
+            # .exclude(project_status__name__iexact='Inactive')
             .select_related('client','client_user','client_user__profile','manager','manager__profile')      
             .prefetch_related('attachments')
             .order_by('-id')
         )
 
     def get(self, request):
-        project_status_filter = request.query_params.get('status', 'Active')
-        if project_status_filter.lower() == 'inactive':
+        project_status_filter = request.query_params.get('status', '').strip()
+        is_deleted = request.query_params.get(
+            'is_deleted', 'false'
+        ).strip().lower()
+        if is_deleted == 'true':
             projects = Project.objects.filter(
                 is_deleted=True
             ).prefetch_related('attachments').order_by('-id')
-        else:
+        elif is_deleted == 'false':
             projects = self.get_queryset()
+        else:
+            return Response({
+                'error': 'is_deleted must be true or false.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        if project_status_filter:
+            projects = projects.filter(
+                project_status__name__iexact=project_status_filter
+    )
+        # project_status_filter = request.query_params.get('status', '').strip()
+        # projects = self.get_queryset()
+        # if project_status_filter:
+        #     projects = projects.filter(
+        #         project_status__name__iexact=project_status_filter
+        #     )
+        # project_status_filter = request.query_params.get('status', 'Active')
+        # projects = self.get_queryset().filter(
+        #     project_status__name__iexact=project_status_filter
+
+        # project_status_filter = request.query_params.get('status', 'Active')
+        # if project_status_filter.lower() == 'inactive':
+        #     projects = Project.objects.filter(
+        #         is_deleted=True
+        #     ).prefetch_related('attachments').order_by('-id')
+        # else:
+        #     projects = self.get_queryset()
+
+        # projects = get_accessible_projects(
+        #     request.user,
+        #     projects
+        # )
+
+        # profile_name = (
+        #     request.user.profile.name.strip().casefold()
+        #     if request.user.profile else ""
+        # )
 
         projects = get_accessible_projects(
             request.user,
@@ -893,7 +938,6 @@ class ProjectListCreateAPI(APIView):
             request.user.profile.name.strip().casefold()
             if request.user.profile else ""
         )
-
         # Check whether Client has any project assigned
         if profile_name == 'client':
             has_projects = Project.objects.filter(
@@ -907,29 +951,8 @@ class ProjectListCreateAPI(APIView):
                         'error': "You don't have permission to access projects."
                     },
                     status=status.HTTP_403_FORBIDDEN
-                )
-
-
-    
-
-        
-
-
-
-
-        # projects = get_accessible_projects(
-        #     request.user,
-        #     projects
-        # )
-        # if project_status_filter.lower() == 'inactive':
-        #     projects = Project.objects.filter(
-        #         is_deleted=True
-        #     ).prefetch_related('attachments').order_by('-id')
-        # else:
-        #     projects = self.get_queryset()
-
+                ) 
         search = request.query_params.get("search", "").strip()
-
         if search:
             for word in search.split():
                 projects = projects.filter(
@@ -945,7 +968,9 @@ class ProjectListCreateAPI(APIView):
                     Q(client_user__phone__icontains=word) |
                     Q(manager__first_name__icontains=word) |
                     Q(manager__last_name__icontains=word) |
+                    Q(project_status__name__icontains=word) |
                     Q(manager__email__icontains=word)
+
                 )
 
         # Individual filters
@@ -1159,7 +1184,8 @@ class ProjectDetailAPI(APIView):
             )
 
         # Project soft delete
-        if not request.data:
+        # if not request.data:
+        if request.data.get('action') == 'delete':
             if not is_admin_or_super_admin(request.user):
                 return Response(
                     {'error': 'You do not have permission to delete this project.'},
@@ -1382,16 +1408,16 @@ class ProjectMappingListCreateAPI(APIView):
             user.profile.name.strip().casefold()
             if user.profile else ""
         )
-    # GET: List project mappings
+    
     def get(self, request):
         profile_name = self.get_profile_name(request.user)
-        if profile_name not in ["admin", "super admin", "manager"]:
+
+        if profile_name not in ["admin", "super admin", "manager", "team leader"]:
             return Response(
-                {
-                    "error": "You do not have permission to view project mappings."
-                },
+                {"error": "You do not have permission to view project mappings."},
                 status=status.HTTP_403_FORBIDDEN
             )
+
         mappings = (
             ProjectMapping.objects
             .select_related(
@@ -1402,46 +1428,62 @@ class ProjectMappingListCreateAPI(APIView):
             )
             .prefetch_related(
                 "team_leaders",
-                "team_leaders__profile"
+                "team_leaders__profile",
+                "developers",
+                "developers__profile"
             )
-            .filter(
-                project__is_deleted=False
-            )
+            .filter(project__is_deleted=False)
             .order_by("-id")
         )
 
-        # Manager can view only their assigned projects
-        if profile_name == "manager":
-            mappings = mappings.filter(
-                project__manager=request.user
+        # Admin cannot see Super Admin-created mappings
+        if profile_name == "admin":
+            mappings = mappings.exclude(
+                created_by__profile__name__iexact="Super Admin"
             )
 
-        paginator = PageNumberPagination()
+        # Manager can see only mappings created by themselves
+        elif profile_name == "manager":
+            mappings = mappings.filter(created_by=request.user)
 
-        paginated_mappings = paginator.paginate_queryset(
-            mappings,
-            request
-        )
+        # Team Leader can see only mappings created by themselves
+        elif profile_name == "team leader":
+            mappings = mappings.filter(created_by=request.user)
+
+
+        paginator = PageNumberPagination()
+        paginated_mappings = paginator.paginate_queryset(mappings, request)
 
         serializer = ProjectMappingSerializer(
             paginated_mappings,
             many=True,
             context={"request": request}
         )
+
         return paginator.get_paginated_response(serializer.data)
 
-    # POST: Create project mapping
+        
     def post(self, request):
-
         profile_name = self.get_profile_name(request.user)
 
-        if profile_name != "manager":
+        # Permission check
+        if profile_name not in ["manager", "admin", "super admin", "teamleader"]:
             return Response(
                 {
-                    "error": "Only Manager can create project mapping."
+                    "error": "You do not have permission to create project mapping."
                 },
                 status=status.HTTP_403_FORBIDDEN
             )
+
+        # TeamLeader can send only project and developers
+        if profile_name == "teamleader":
+            if set(request.data.keys()) != {"project", "developers"}:
+                return Response(
+                    {
+                        "error": "You do not have permission for this."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
         serializer = ProjectMappingSerializer(
             data=request.data,
@@ -1450,6 +1492,7 @@ class ProjectMappingListCreateAPI(APIView):
 
         if serializer.is_valid():
 
+            # Create a NEW mapping for every allowed role
             mapping = serializer.save(
                 created_by=request.user,
                 modified_by=request.user
@@ -1473,7 +1516,6 @@ class ProjectMappingListCreateAPI(APIView):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-
 class ProjectMappingDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
     # Common profile helper
@@ -1482,10 +1524,13 @@ class ProjectMappingDetailAPI(APIView):
             user.profile.name.strip().casefold()
             if user.profile else ""
         )
-    # Get mapping according to logged-in user
 
     def get_object(self, request, pk):
         profile_name = self.get_profile_name(request.user)
+
+        if profile_name not in ["admin", "super admin", "manager", "team leader"]:
+            return None
+
         mappings = (
             ProjectMapping.objects
             .select_related(
@@ -1496,7 +1541,9 @@ class ProjectMappingDetailAPI(APIView):
             )
             .prefetch_related(
                 "team_leaders",
-                "team_leaders__profile"
+                "team_leaders__profile",
+                "developers",
+                "developers__profile"
             )
             .filter(
                 id=pk,
@@ -1504,28 +1551,16 @@ class ProjectMappingDetailAPI(APIView):
             )
         )
 
-        # Manager can access only own assigned project mappings
-        if profile_name == "manager":
-            mappings = mappings.filter(
-                project__manager=request.user
+        if profile_name == "admin":
+            mappings = mappings.exclude(
+                created_by__profile__name__iexact="Super Admin"
             )
 
-        elif profile_name not in ["admin", "super admin"]:
-            return None
+        elif profile_name in ["manager", "team leader"]:
+            mappings = mappings.filter(created_by=request.user)
 
         return mappings.first()
-        # Manager can access only own assigned project mappings
-        if profile_name == "manager":
-            mappings = mappings.filter(
-                project__manager=request.user
-            )
 
-        elif profile_name not in ["admin", "super admin"]:
-            return None
-
-        return get_object_or_404(mappings)
-
-    # GET: Single mapping detail
     def get(self, request, pk):
 
         mapping = self.get_object(request, pk)
@@ -1550,16 +1585,41 @@ class ProjectMappingDetailAPI(APIView):
 
     # PUT: Complete update
     def put(self, request, pk):
+        profile_name = (
+            self.get_profile_name(request.user)
+            .strip()
+            .casefold()
+            .replace(" ", "")
+        )
 
-        if self.get_profile_name(request.user) != "manager":
+        if profile_name not in ["superadmin", "admin", "manager", "teamleader"]:
             return Response(
                 {
-                    "error": "Only Manager can update project mapping."
+                    "error": "You do not have permission to update project mapping."
                 },
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        mapping = self.get_object(request, pk)
+        # Get mapping according to profile permissions
+        mappings = ProjectMapping.objects.filter(
+            id=pk,
+            project__is_deleted=False
+        )
+
+        if profile_name == "superadmin":
+            pass
+
+        elif profile_name == "admin":
+            mappings = mappings.exclude(
+                created_by__profile__name__iexact="Super Admin"
+            )
+
+        elif profile_name in ["manager", "teamleader"]:
+            mappings = mappings.filter(
+                created_by=request.user
+            )
+
+        mapping = mappings.first()
 
         if mapping is None:
             return Response(
@@ -1569,14 +1629,32 @@ class ProjectMappingDetailAPI(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        serializer = ProjectMappingSerializer(
-            mapping,
-            data=request.data,
-            context={"request": request}
-        )
+        # TeamLeader can update only developers
+        if profile_name == "teamleader":
+            if not request.data or set(request.data.keys()) != {"developers"}:
+                return Response(
+                    {
+                        "error": "TeamLeader can update only the developers field."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            serializer = ProjectMappingSerializer(
+                mapping,
+                data=request.data,
+                partial=True,
+                context={"request": request}
+            )
+
+        else:
+            # Super Admin, Admin and Manager: Complete update
+            serializer = ProjectMappingSerializer(
+                mapping,
+                data=request.data,
+                context={"request": request}
+            )
 
         if serializer.is_valid():
-
             updated_mapping = serializer.save(
                 modified_by=request.user
             )
@@ -1599,16 +1677,44 @@ class ProjectMappingDetailAPI(APIView):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # PATCH: Partial update or hard delete
+        # PATCH: Partial update
     def patch(self, request, pk):
-        if self.get_profile_name(request.user) != "manager":
+        profile_name = (
+            self.get_profile_name(request.user)
+            .strip()
+            .casefold()
+            .replace(" ", "")
+        )
+
+        if profile_name not in ["superadmin", "admin", "manager", "teamleader"]:
             return Response(
                 {
-                    "error": "Only Manager can update or delete project mapping."
+                    "error": "You do not have permission to update or delete project mapping."
                 },
                 status=status.HTTP_403_FORBIDDEN
             )
-        mapping = self.get_object(request, pk)
+
+        # Get mapping according to profile permissions
+        mappings = ProjectMapping.objects.filter(
+            id=pk,
+            project__is_deleted=False
+        )
+
+        if profile_name == "superadmin":
+            pass
+
+        elif profile_name == "admin":
+            mappings = mappings.exclude(
+                created_by__profile__name__iexact="Super Admin"
+            )
+
+        elif profile_name in ["manager", "teamleader"]:
+            mappings = mappings.filter(
+                created_by=request.user
+            )
+
+        mapping = mappings.first()
+
         if mapping is None:
             return Response(
                 {
@@ -1617,29 +1723,30 @@ class ProjectMappingDetailAPI(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        # Empty body means delete mapping
-        if not request.data:
-            mapping.delete()
-            return Response(
-                {
-                    "message": "Project mapping deleted successfully."
-                },
-                status=status.HTTP_200_OK
-            )
+        # TeamLeader can update only developers
+        if profile_name == "teamleader":
 
-         # Hard delete entire mapping
-        # if request.data.get("delete") is True:
+            if not request.data or set(request.data.keys()) != {"developers"}:
+                return Response(
+                    {
+                        "error": "TeamLeader can update only the developers field."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-        #     mapping.delete()
+        else:
+            # Empty body means delete mapping
+            if not request.data:
+                mapping.delete()
 
-        #     return Response(
-        #         {
-        #             "message": "Project mapping deleted successfully."
-        #         },
-        #         status=status.HTTP_200_OK
-        #     )
+                return Response(
+                    {
+                        "message": "Project mapping deleted successfully."
+                    },
+                    status=status.HTTP_200_OK
+                )
 
-        # Normal partial update
+        # Partial update
         serializer = ProjectMappingSerializer(
             mapping,
             data=request.data,
@@ -1648,7 +1755,6 @@ class ProjectMappingDetailAPI(APIView):
         )
 
         if serializer.is_valid():
-
             updated_mapping = serializer.save(
                 modified_by=request.user
             )
@@ -2218,35 +2324,6 @@ class ProjectPercentageAPI(APIView):
                     }, status=status.HTTP_200_OK)
 
 
-        # return Response({
-        #     'progress': {
-        #         'total_tasks': total_tasks,
-        #         'completed_tasks': completed_tasks,
-        #         'completion_percentage': percentage
-        #     },
-        #     'project': ProjectSerializer(
-        #         project,
-        #         context={'request': request}
-        #     ).data
-        # }, status=status.HTTP_200_OK)
-
-        # return Response({
-        #     'project': ProjectSerializer(
-        #         project,
-        #         context={'request': request}
-        #     ).data,
-        #     'total_tasks': total_tasks,
-        #     'completed_tasks': completed_tasks,
-        #     'completion_percentage': percentage
-        # }, status=status.HTTP_200_OK)
-
-        # return Response({
-        #     'project_id': project_id,
-        #     'total_tasks': total_tasks,
-        #     'completed_tasks': completed_tasks,
-        #     'completion_percentage': percentage
-        # }, status=status.HTTP_200_OK)
-
 class ProjectTaskDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
     def has_task_modify_permission(self, user, task):
@@ -2254,38 +2331,80 @@ class ProjectTaskDetailAPI(APIView):
             user.profile.name.strip().casefold().replace(" ", "")
             if user.profile else ""
         )
-        # Admin and Super Admin can update all tasks
-        if profile_name in ['admin', 'superadmin']:
+        # Super Admin can update all tasks
+        if profile_name == 'superadmin':
             return True
-        # Manager can update only their created tasks
-        # in their managed project
-        if profile_name == 'manager':
-            return (
-                task.created_by_id == user.id
-                and task.project
-                and task.project.manager_id == user.id
-            )
-        # Check whether Team Leader is mapped to this project
-        is_mapped = ProjectMapping.objects.filter(
-            project=task.project,
-            team_leaders=user
-        ).exists()
 
-        # Team Leader who created the task can update all editable fields
+        # Admin cannot update Super Admin-created tasks
+        if profile_name == 'admin':
+            creator_profile = (
+                task.created_by.profile.name.strip().casefold().replace(" ", "")
+                if task.created_by and task.created_by.profile
+                else ""
+            )
+            return creator_profile != 'superadmin'
+
+        # Manager can update only self-created tasks
+        if profile_name == 'manager':
+            return task.created_by_id == user.id
+
+        # Team Leader can update own mapped tasks
+        # OR tasks assigned to him
         if profile_name == 'teamleader':
+            is_mapped = ProjectMapping.objects.filter(
+                project=task.project,
+                team_leaders=user
+            ).exists()
+
             if task.created_by_id == user.id and is_mapped:
                 return True
 
-            # Assigned Team Leader can update limited fields
-            # return task.assign_to.filter(id=user.id).exists()
             return task.assign_to_id == user.id
 
-        # Assigned Developer can update limited fields
+        # Developer can update only assigned tasks
         if profile_name == 'developer':
             return task.assign_to_id == user.id
-            # return task.assign_to.filter(id=user.id).exists()
 
         return False
+
+
+    # def has_task_modify_permission(self, user, task):
+    #     profile_name = (
+    #         user.profile.name.strip().casefold().replace(" ", "")
+    #         if user.profile else ""
+    #     )
+    #     # Admin and Super Admin can update all tasks
+    #     if profile_name in ['admin', 'superadmin']:
+    #         return True
+    #     # Manager can update only their created tasks
+    #     # in their managed project
+    #     if profile_name == 'manager':
+    #         return (
+    #             task.created_by_id == user.id
+    #             and task.project
+    #             and task.project.manager_id == user.id
+    #         )
+    #     # Check whether Team Leader is mapped to this project
+    #     is_mapped = ProjectMapping.objects.filter(
+    #         project=task.project,
+    #         team_leaders=user
+    #     ).exists()
+
+    #     # Team Leader who created the task can update all editable fields
+    #     if profile_name == 'teamleader':
+    #         if task.created_by_id == user.id and is_mapped:
+    #             return True
+
+    #         # Assigned Team Leader can update limited fields
+    #         # return task.assign_to.filter(id=user.id).exists()
+    #         return task.assign_to_id == user.id
+
+    #     # Assigned Developer can update limited fields
+    #     if profile_name == 'developer':
+    #         return task.assign_to_id == user.id
+    #         # return task.assign_to.filter(id=user.id).exists()
+
+    #     return False
 
     def has_task_delete_permission(self, user, task):
         profile_name = (
@@ -2450,18 +2569,26 @@ class ProjectTaskDetailAPI(APIView):
         )
 
     def patch(self, request, pk):
-        try:
-            task = ProjectTask.objects.get(
-                pk=pk,
-                is_deleted=False
-            )
-        except ProjectTask.DoesNotExist:
+        task = self.get_task(pk,request)
+        if task is None:
             return Response(
                 {'error': 'Task not found.'},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+    #     try:
+    #         task = ProjectTask.objects.get(
+    #             pk=pk,
+    #             is_deleted=False
+    #         )
+    #     except ProjectTask.DoesNotExist:
+    #         return Response(
+    #             {'error': 'Task not found.'},
+    #             status=status.HTTP_404_NOT_FOUND
+    #         )
         # PATCH without content - Soft Delete
-        if not request.data:
+        # if not request.data:
+        if request.data.get('action') == 'delete':
             if not self.has_task_delete_permission(request.user, task):
                 return Response(
                     {'error': 'You do not have permission to delete this task.'},
