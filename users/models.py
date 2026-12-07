@@ -59,7 +59,7 @@ class User(AbstractUser,BaseModel):
     def __str__(self):
         return self.email
     
-class Profile(models.Model):
+class Profile(BaseModel):
     name = models.CharField(max_length=100, unique=True)
     is_default = models.BooleanField(default=False)
     class Meta:
@@ -106,7 +106,7 @@ class Project(BaseModel):
     def __str__(self):
         return f"{self.project_title}"
 
-class ProjectType(models.Model):
+class ProjectType(BaseModel):
     name = models.CharField(max_length=100, unique=True)
     is_default = models.BooleanField(default=False)
 
@@ -114,7 +114,7 @@ class ProjectType(models.Model):
         return self.name
 
 
-class ProjectStatus(models.Model):
+class ProjectStatus(BaseModel):
     name = models.CharField(max_length=100, unique=True)
     is_default = models.BooleanField(default=False)
 
@@ -131,8 +131,13 @@ class ProjectAttachment(models.Model):
         return self.file.name
 
 class ProjectMapping(BaseModel):
-    project = models.ForeignKey(Project,on_delete=models.CASCADE,
-        null=True,blank=True,related_name='project_mappings')
+    # project = models.ForeignKey(Project,on_delete=models.CASCADE,
+    #     null=True,blank=True,related_name='project_mappings')
+    project = models.OneToOneField(
+    Project,
+    on_delete=models.CASCADE,
+    related_name='project_mapping'
+)
     team_leaders = models.ManyToManyField(User,
         related_name='mapped_projects',
         blank=True)
@@ -159,7 +164,7 @@ class ProjectTask(BaseModel):
     def __str__(self):
         return self.title or f"Task {self.id}"
 
-class TaskStatus(models.Model):
+class TaskStatus(BaseModel):
     name = models.CharField(max_length=100, unique=True)
     is_default = models.BooleanField(default=False)
 
@@ -167,12 +172,34 @@ class TaskStatus(models.Model):
         return self.name
 
 
-class TaskComment(models.Model):
+class TaskComment(BaseModel):
     task = models.ForeignKey('ProjectTask',on_delete=models.CASCADE,related_name='comments',null=True,blank=True)
-    user = models.ForeignKey('User',on_delete=models.PROTECT,related_name='task_comments',null=True,blank=True)
+    subtask = models.ForeignKey('ProjectSubTask',on_delete=models.CASCADE,related_name='comments',null=True,blank=True)
+    # user = models.ForeignKey('User',on_delete=models.PROTECT,related_name='task_comments',null=True,blank=True)
     comment = models.TextField(null=True,blank=True)
     def __str__(self):
         return f"Comment on Task {self.task_id} by {self.user_id}"
+
+
+class ProjectSubTask(BaseModel):
+    task = models.ForeignKey('ProjectTask',on_delete=models.PROTECT,related_name='sub_tasks')
+    assign_to = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_sub_tasks',null=True,blank=True)
+    title = models.CharField(max_length=200, null=True, blank=True)
+    description = models.TextField(null=True, blank=True)
+    status = models.ForeignKey('TaskStatus',on_delete=models.PROTECT,related_name='sub_tasks',null=True,blank=True)
+    deadline_date = models.DateField(null=True, blank=True)
+    completion_date = models.DateField(null=True, blank=True)
+    is_deleted = models.BooleanField(default=False)
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['task', 'title'],
+                name='unique_subtask_title_per_task'
+            )
+        ]
+    def __str__(self):
+        return self.title or f"SubTask {self.id}"
+
 
 
 

@@ -165,4 +165,51 @@ def exclude_super_admin_created(queryset, field='created_by'):
         ~Q(**{f'{field}__profile__name__iexact': 'Super Admin'})
     )
 
+def get_accessible_subtasks(user, queryset):
+    profile_name = (
+    user.profile.name.strip().casefold().replace(" ", "")
+    if user.profile else ""
+)
+    #   profile_name = self.get_profile_name(request.user)
+    # profile_name = (
+    #     user.profile.name.strip().casefold().replace(" ", "")
+    #     if user.profile else ""
+    # )
+
+    # Super Admin: All SubTasks
+    if profile_name == 'superadmin':
+        return queryset
+
+    # Admin: All except Super Admin created SubTasks
+    if profile_name == 'admin':
+        return queryset.exclude(
+            Q(created_by__profile__name__iexact='Super Admin') |
+            Q(created_by__profile__name__iexact='SuperAdmin')
+        )
+
+    # Manager: Own created + Team Leaders created SubTasks
+    if profile_name == 'manager':
+        return queryset.filter(
+            Q(created_by=user) |
+            Q(created_by__profile__name__iexact='Team Leader') |
+            Q(created_by__profile__name__iexact='TeamLeader')
+        ).distinct()
+
+    # Team Leader: Only own created SubTasks
+    if profile_name == 'teamleader':
+        return queryset.filter(
+            created_by=user
+        )
+
+    # Developer: Assigned SubTasks
+    if profile_name == 'developer':
+        return queryset.filter(
+            assign_to=user
+        )
+
+    return queryset.none()
+
+
+
+
 
