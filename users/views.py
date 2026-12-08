@@ -12,9 +12,9 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
-from .models import User, Client, Project, ProjectAttachment, Profile,ProjectTask,TaskComment,ProjectType,ProjectStatus,TaskStatus,ProjectMapping,ProjectSubTask
+from .models import User, Client, Project, ProjectAttachment, Profile,ProjectTask,TaskComment,ProjectType,ProjectMapping,ProjectSubTask,Status
 from .serializers import (UserSerializer,ClientSerializer,LoginSerializer,SendOTPSerializer,VerifyOTPSerializer,
-ForgotPasswordSerializer,ResetPasswordSerializer,ProjectSerializer,ProjectAttachmentSerializer,ProfileSerializer,ProjectTaskSerializer,TaskCommentSerializer,ProjectTypeSerializer,ProjectStatusSerializer,TaskStatusSerializer,ProjectMappingSerializer,ProjectSubTaskSerializer)
+ForgotPasswordSerializer,ResetPasswordSerializer,ProjectSerializer,ProjectAttachmentSerializer,ProfileSerializer,ProjectTaskSerializer,TaskCommentSerializer,ProjectTypeSerializer,StatusSerializer,ProjectMappingSerializer,ProjectSubTaskSerializer,)
 from .utils import validate_user_otp, send_limited_otp,can_update_project,is_admin_or_super_admin,is_super_admin,is_admin,exclude_super_admin_created,get_accessible_subtasks
 import logging
 
@@ -60,11 +60,11 @@ def get_accessible_projects(user, queryset):
         return queryset.filter(
             Q(created_by=user) |
             Q(manager=user) |
-            Q(project_mappings__team_leaders=user)
+            Q(project_mapping__team_leaders=user)
         ).distinct()
     if profile_name == 'developer':
         return queryset.filter(
-            project_mappings__developers=user
+            project_mapping__developers=user
         ).distinct()
     return queryset.none()
    
@@ -1278,6 +1278,41 @@ class ProjectDetailAPI(APIView):
             status=status.HTTP_200_OK
 
         )
+# class ProfileListCreateView(generics.ListCreateAPIView):
+#     queryset = Profile.objects.all().order_by('id')
+#     serializer_class = ProfileSerializer
+#     permission_classes = [IsAuthenticated]
+
+#     def get_profile_name(self, user):
+#         profile = getattr(user, 'profile', None)
+#         return (
+#             profile.name.strip().casefold().replace(" ", "")
+#             if profile else ""
+#         )
+#     def list(self, request, *args, **kwargs):
+#         profile_name = self.get_profile_name(request.user)
+
+#         if profile_name not in ['admin', 'superadmin']:
+#             return Response(
+#                 {"message": "You do not have permission for this."},
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+
+#         return super().list(request, *args, **kwargs)
+
+#     def create(self, request, *args, **kwargs):
+#         profile_name = self.get_profile_name(request.user)
+#         if profile_name not in ['admin', 'superadmin']:
+#             return Response(
+#                 {"message": "You do not have permission for this."},
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+#         return super().create(request, *args, **kwargs)
+
+#     def perform_create(self, serializer):
+#         serializer.save(created_by=self.request.user)
+
+
 class ProfileListCreateView(generics.ListCreateAPIView):
     queryset = Profile.objects.all().order_by('id')
     serializer_class = ProfileSerializer
@@ -1289,6 +1324,7 @@ class ProfileListCreateView(generics.ListCreateAPIView):
             profile.name.strip().casefold().replace(" ", "")
             if profile else ""
         )
+
     def list(self, request, *args, **kwargs):
         profile_name = self.get_profile_name(request.user)
 
@@ -1302,15 +1338,20 @@ class ProfileListCreateView(generics.ListCreateAPIView):
 
     def create(self, request, *args, **kwargs):
         profile_name = self.get_profile_name(request.user)
+
         if profile_name not in ['admin', 'superadmin']:
             return Response(
                 {"message": "You do not have permission for this."},
                 status=status.HTTP_403_FORBIDDEN
             )
+
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
+        serializer.save(
+            created_by=self.request.user,
+            is_default=True
+        )
 
 
 class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -1340,7 +1381,6 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 
         # Default profiles cannot be updated or deleted
         if profile.is_default:
-
             message = (
                 "This is default profile. It cannot be updated."
                 if action == "update"
@@ -1383,7 +1423,7 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 
         return super().retrieve(request, *args, **kwargs)
 
-    # PUT and PATCH
+    # PUT
     def update(self, request, *args, **kwargs):
 
         profile = self.get_object()
@@ -1397,6 +1437,20 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 
         return super().update(request, *args, **kwargs)
 
+    # PATCH
+    def partial_update(self, request, *args, **kwargs):
+
+        profile = self.get_object()
+
+        response = self.check_profile_permission(
+            request, profile, "update"
+        )
+
+        if response:
+            return response
+
+        return super().partial_update(request, *args, **kwargs)
+
     # DELETE
     def destroy(self, request, *args, **kwargs):
 
@@ -1409,7 +1463,6 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
         if response:
             return response
 
-        # Hard delete
         profile.delete()
 
         return Response(
@@ -1417,48 +1470,134 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
             status=status.HTTP_200_OK
         )
 
-    
-
-            
 
 
-  
 
 # class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 #     queryset = Profile.objects.all()
 #     serializer_class = ProfileSerializer
 #     permission_classes = [IsAuthenticated]
+
+#     def get_profile_name(self, user):
+#         profile = getattr(user, 'profile', None)
+
+#         return (
+#             profile.name.strip().casefold().replace(" ", "")
+#             if profile else ""
+#         )
+
+#     # Common permission check
+#     def check_profile_permission(self, request, profile, action):
+
+#         logged_in_profile = self.get_profile_name(request.user)
+
+#         # Only Admin and Super Admin
+#         if logged_in_profile not in ['admin', 'superadmin']:
+#             return Response(
+#                 {"message": "You do not have permission for this."},
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+
+#         # Default profiles cannot be updated or deleted
+#         if profile.is_default:
+
+#             message = (
+#                 "This is default profile. It cannot be updated."
+#                 if action == "update"
+#                 else "This is default profile. It cannot be deleted."
+#             )
+
+#             return Response(
+#                 {"message": message},
+#                 status=status.HTTP_400_BAD_REQUEST
+#             )
+
+#         # Check profile creator
+#         creator_profile = (
+#             self.get_profile_name(profile.created_by)
+#             if profile.created_by else ""
+#         )
+
+#         # Admin cannot update/delete Super Admin-created profiles
+#         if (
+#             logged_in_profile == "admin"
+#             and creator_profile == "superadmin"
+#         ):
+#             return Response(
+#                 {"message": "You do not have permission for this."},
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+
+#         return None
+
+#     # GET single profile
+#     def retrieve(self, request, *args, **kwargs):
+
+#         profile_name = self.get_profile_name(request.user)
+
+#         if profile_name not in ['admin', 'superadmin']:
+#             return Response(
+#                 {"message": "You do not have permission for this."},
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+
+#         return super().retrieve(request, *args, **kwargs)
+
+#     # PUT and PATCH
 #     def update(self, request, *args, **kwargs):
+
+#         profile = self.get_object()
+
+#         response = self.check_profile_permission(
+#             request, profile, "update"
+#         )
+
+#         if response:
+#             return response
+
+#         return super().update(request, *args, **kwargs)
+
+#     # DELETE
+#     def destroy(self, request, *args, **kwargs):
+
+#         profile = self.get_object()
+
+#         response = self.check_profile_permission(
+#             request, profile, "delete"
+#         )
+
+#         if response:
+#             return response
+
+#         # Hard delete
+#         profile.delete()
+
+#         return Response(
+#             {"message": "Profile deleted successfully."},
+#             status=status.HTTP_200_OK
+#         )
+          
+#     def partial_update(self, request, *args, **kwargs):
 #         profile = self.get_object()
 #         if profile.is_default:
 #             return Response(
 #                 {"message": "This is default profile. It cannot be updated."},
 #                 status=status.HTTP_400_BAD_REQUEST
 #             )
+#         return super().partial_update(request, *args, **kwargs)
 
-#         return super().update(request, *args, **kwargs)
-
-    def partial_update(self, request, *args, **kwargs):
-        profile = self.get_object()
-        if profile.is_default:
-            return Response(
-                {"message": "This is default profile. It cannot be updated."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        return super().partial_update(request, *args, **kwargs)
-
-    def delete(self, request, *args, **kwargs):
-        profile = self.get_object()
-        if profile.is_default:
-            return Response(
-                {"message": "This is default profile. it cannot be updated."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        profile.delete()
-        return Response(
-            {"message": "Profile deleted successfully."},
-            status=status.HTTP_200_OK
-        )
+#     def delete(self, request, *args, **kwargs):
+#         profile = self.get_object()
+#         if profile.is_default:
+#             return Response(
+#                 {"message": "This is default profile. it cannot be updated."},
+#                 status=status.HTTP_400_BAD_REQUEST
+#             )
+#         profile.delete()
+#         return Response(
+#             {"message": "Profile deleted successfully."},
+#             status=status.HTTP_200_OK
+#         )
 
 
 class ProjectTypeListCreateView(generics.ListCreateAPIView):
@@ -1673,23 +1812,45 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
     def perform_update(self, serializer):
         serializer.save(modified_by=self.request.user)
 
-
-# class ProjectTypeListCreateView(generics.ListCreateAPIView):
-#     queryset = ProjectType.objects.all().order_by('id')
-#     serializer_class = ProjectTypeSerializer
+# class ProjectStatusListCreateView(generics.ListCreateAPIView):
+#     queryset = ProjectStatus.objects.all().order_by('id')
+#     serializer_class = ProjectStatusSerializer
 #     permission_classes = [IsAuthenticated]
+
 #     def get_profile_name(self, user):
 #         profile = getattr(user, 'profile', None)
+
 #         return (
 #             profile.name.strip().casefold().replace(" ", "")
 #             if profile else ""
 #         )
 
-#     # GET: Only Admin and Super Admin can view
+#     # GET
+#     def get_queryset(self):
+#         profile_name = self.get_profile_name(self.request.user)
+
+#         queryset = ProjectStatus.objects.all().order_by('id')
+
+#         # Super Admin can GET all records
+#         if profile_name == 'superadmin':
+#             return queryset
+
+#         # Admin cannot GET Super Admin-created records
+#         if profile_name == 'admin':
+#             return queryset.exclude(
+#                 created_by__profile__name__iexact='Super Admin'
+#             )
+
+#         # Manager can GET only own created records
+#         if profile_name == 'manager':
+#             return queryset.filter(created_by=self.request.user)
+
+#         return ProjectStatus.objects.none()
+
 #     def list(self, request, *args, **kwargs):
 #         profile_name = self.get_profile_name(request.user)
 
-#         if profile_name not in ['admin', 'superadmin']:
+#         if profile_name not in ['admin', 'superadmin', 'manager']:
 #             return Response(
 #                 {"message": "You do not have permission for this."},
 #                 status=status.HTTP_403_FORBIDDEN
@@ -1697,7 +1858,7 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 #         return super().list(request, *args, **kwargs)
 
-#     # POST: Admin, Super Admin and Manager
+#     # POST
 #     def create(self, request, *args, **kwargs):
 #         profile_name = self.get_profile_name(request.user)
 
@@ -1709,14 +1870,13 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 #         return super().create(request, *args, **kwargs)
 
-#     # Automatically save creator
 #     def perform_create(self, serializer):
 #         serializer.save(created_by=self.request.user)
 
 
-# class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
-#     queryset = ProjectType.objects.all()
-#     serializer_class = ProjectTypeSerializer
+# class ProjectStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
+#     queryset = ProjectStatus.objects.all()
+#     serializer_class = ProjectStatusSerializer
 #     permission_classes = [IsAuthenticated]
 
 #     def get_profile_name(self, user):
@@ -1728,43 +1888,57 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 #         )
 
 #     # Common permission check
-#     def check_project_type_permission(self, request, project_type, action):
+#     def check_project_status_permission(self, request, project_status, action):
 
 #         logged_in_profile = self.get_profile_name(request.user)
 
-#         # Only Admin and Super Admin can retrieve
-#         if action == "retrieve":
-#             if logged_in_profile not in ['admin', 'superadmin']:
-#                 return Response(
-#                     {"message": "You do not have permission for this."},
-#                     status=status.HTTP_403_FORBIDDEN
-#                 )
-#             return None
+#         creator_profile = (
+#             self.get_profile_name(project_status.created_by)
+#             if project_status.created_by else ""
+#         )
 
-#         # Only Admin, Super Admin and Manager
-#         if logged_in_profile not in ['admin', 'superadmin', 'manager']:
+#         # GET
+#         if action == "retrieve":
+
+#             if logged_in_profile == "superadmin":
+#                 return None
+
+#             if logged_in_profile == "admin":
+#                 if creator_profile == "superadmin":
+#                     return Response(
+#                         {"message": "You do not have permission for this."},
+#                         status=status.HTTP_403_FORBIDDEN
+#                     )
+#                 return None
+
+#             if logged_in_profile == "manager":
+#                 if project_status.created_by_id == request.user.id:
+#                     return None
+
 #             return Response(
 #                 {"message": "You do not have permission for this."},
 #                 status=status.HTTP_403_FORBIDDEN
 #             )
 
-#         # Default ProjectType cannot be updated or deleted
-#         if project_type.is_default:
+#         # Only Super Admin, Admin and Manager can update/delete
+#         if logged_in_profile not in ['superadmin', 'admin', 'manager']:
+#             return Response(
+#                 {"message": "You do not have permission for this."},
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+
+#         # Default records cannot be updated or deleted
+#         if project_status.is_default:
 #             message = (
-#                 "This is default project type. It cannot be updated."
+#                 "This is default project status. It cannot be updated."
 #                 if action == "update"
-#                 else "This is default project type. It cannot be deleted."
+#                 else "This is default project status. It cannot be deleted."
 #             )
 
 #             return Response(
 #                 {"message": message},
 #                 status=status.HTTP_400_BAD_REQUEST
 #             )
-
-#         creator_profile = (
-#             self.get_profile_name(project_type.created_by)
-#             if project_type.created_by else ""
-#         )
 
 #         # Super Admin can update/delete all non-default records
 #         if logged_in_profile == "superadmin":
@@ -1779,9 +1953,9 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 #                 )
 #             return None
 
-#         # Manager can update/delete only own records
+#         # Manager can update/delete only own created records
 #         if logged_in_profile == "manager":
-#             if project_type.created_by_id == request.user.id:
+#             if project_status.created_by_id == request.user.id:
 #                 return None
 
 #         return Response(
@@ -1789,12 +1963,12 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 #             status=status.HTTP_403_FORBIDDEN
 #         )
 
-#     # GET single ProjectType
+#     # GET single
 #     def retrieve(self, request, *args, **kwargs):
-#         project_type = self.get_object()
+#         project_status = self.get_object()
 
-#         response = self.check_project_type_permission(
-#             request, project_type, "retrieve"
+#         response = self.check_project_status_permission(
+#             request, project_status, "retrieve"
 #         )
 
 #         if response:
@@ -1802,12 +1976,12 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 #         return super().retrieve(request, *args, **kwargs)
 
-#     # PUT and PATCH
+#     # PUT
 #     def update(self, request, *args, **kwargs):
-#         project_type = self.get_object()
+#         project_status = self.get_object()
 
-#         response = self.check_project_type_permission(
-#             request, project_type, "update"
+#         response = self.check_project_status_permission(
+#             request, project_status, "update"
 #         )
 
 #         if response:
@@ -1815,11 +1989,12 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 #         return super().update(request, *args, **kwargs)
 
+#     # PATCH
 #     def partial_update(self, request, *args, **kwargs):
-#         project_type = self.get_object()
+#         project_status = self.get_object()
 
-#         response = self.check_project_type_permission(
-#             request, project_type, "update"
+#         response = self.check_project_status_permission(
+#             request, project_status, "update"
 #         )
 
 #         if response:
@@ -1829,237 +2004,24 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 #     # DELETE
 #     def destroy(self, request, *args, **kwargs):
-#         project_type = self.get_object()
+#         project_status = self.get_object()
 
-#         response = self.check_project_type_permission(
-#             request, project_type, "delete"
+#         response = self.check_project_status_permission(
+#             request, project_status, "delete"
 #         )
 
 #         if response:
 #             return response
 
-#         project_type.delete()
+#         project_status.delete()
 
 #         return Response(
-#             {"message": "Project type deleted successfully."},
+#             {"message": "Project status deleted successfully."},
 #             status=status.HTTP_200_OK
 #         )
 
-#     # Save modified_by during update
 #     def perform_update(self, serializer):
 #         serializer.save(modified_by=self.request.user)
-
-
-class ProjectStatusListCreateView(generics.ListCreateAPIView):
-    queryset = ProjectStatus.objects.all().order_by('id')
-    serializer_class = ProjectStatusSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_profile_name(self, user):
-        profile = getattr(user, 'profile', None)
-
-        return (
-            profile.name.strip().casefold().replace(" ", "")
-            if profile else ""
-        )
-
-    # GET
-    def get_queryset(self):
-        profile_name = self.get_profile_name(self.request.user)
-
-        queryset = ProjectStatus.objects.all().order_by('id')
-
-        # Super Admin can GET all records
-        if profile_name == 'superadmin':
-            return queryset
-
-        # Admin cannot GET Super Admin-created records
-        if profile_name == 'admin':
-            return queryset.exclude(
-                created_by__profile__name__iexact='Super Admin'
-            )
-
-        # Manager can GET only own created records
-        if profile_name == 'manager':
-            return queryset.filter(created_by=self.request.user)
-
-        return ProjectStatus.objects.none()
-
-    def list(self, request, *args, **kwargs):
-        profile_name = self.get_profile_name(request.user)
-
-        if profile_name not in ['admin', 'superadmin', 'manager']:
-            return Response(
-                {"message": "You do not have permission for this."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        return super().list(request, *args, **kwargs)
-
-    # POST
-    def create(self, request, *args, **kwargs):
-        profile_name = self.get_profile_name(request.user)
-
-        if profile_name not in ['admin', 'superadmin', 'manager']:
-            return Response(
-                {"message": "You do not have permission for this."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        return super().create(request, *args, **kwargs)
-
-    def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
-
-
-class ProjectStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
-    queryset = ProjectStatus.objects.all()
-    serializer_class = ProjectStatusSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_profile_name(self, user):
-        profile = getattr(user, 'profile', None)
-
-        return (
-            profile.name.strip().casefold().replace(" ", "")
-            if profile else ""
-        )
-
-    # Common permission check
-    def check_project_status_permission(self, request, project_status, action):
-
-        logged_in_profile = self.get_profile_name(request.user)
-
-        creator_profile = (
-            self.get_profile_name(project_status.created_by)
-            if project_status.created_by else ""
-        )
-
-        # GET
-        if action == "retrieve":
-
-            if logged_in_profile == "superadmin":
-                return None
-
-            if logged_in_profile == "admin":
-                if creator_profile == "superadmin":
-                    return Response(
-                        {"message": "You do not have permission for this."},
-                        status=status.HTTP_403_FORBIDDEN
-                    )
-                return None
-
-            if logged_in_profile == "manager":
-                if project_status.created_by_id == request.user.id:
-                    return None
-
-            return Response(
-                {"message": "You do not have permission for this."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        # Only Super Admin, Admin and Manager can update/delete
-        if logged_in_profile not in ['superadmin', 'admin', 'manager']:
-            return Response(
-                {"message": "You do not have permission for this."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        # Default records cannot be updated or deleted
-        if project_status.is_default:
-            message = (
-                "This is default project status. It cannot be updated."
-                if action == "update"
-                else "This is default project status. It cannot be deleted."
-            )
-
-            return Response(
-                {"message": message},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Super Admin can update/delete all non-default records
-        if logged_in_profile == "superadmin":
-            return None
-
-        # Admin cannot update/delete Super Admin-created records
-        if logged_in_profile == "admin":
-            if creator_profile == "superadmin":
-                return Response(
-                    {"message": "You do not have permission for this."},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-            return None
-
-        # Manager can update/delete only own created records
-        if logged_in_profile == "manager":
-            if project_status.created_by_id == request.user.id:
-                return None
-
-        return Response(
-            {"message": "You do not have permission for this."},
-            status=status.HTTP_403_FORBIDDEN
-        )
-
-    # GET single
-    def retrieve(self, request, *args, **kwargs):
-        project_status = self.get_object()
-
-        response = self.check_project_status_permission(
-            request, project_status, "retrieve"
-        )
-
-        if response:
-            return response
-
-        return super().retrieve(request, *args, **kwargs)
-
-    # PUT
-    def update(self, request, *args, **kwargs):
-        project_status = self.get_object()
-
-        response = self.check_project_status_permission(
-            request, project_status, "update"
-        )
-
-        if response:
-            return response
-
-        return super().update(request, *args, **kwargs)
-
-    # PATCH
-    def partial_update(self, request, *args, **kwargs):
-        project_status = self.get_object()
-
-        response = self.check_project_status_permission(
-            request, project_status, "update"
-        )
-
-        if response:
-            return response
-
-        return super().partial_update(request, *args, **kwargs)
-
-    # DELETE
-    def destroy(self, request, *args, **kwargs):
-        project_status = self.get_object()
-
-        response = self.check_project_status_permission(
-            request, project_status, "delete"
-        )
-
-        if response:
-            return response
-
-        project_status.delete()
-
-        return Response(
-            {"message": "Project status deleted successfully."},
-            status=status.HTTP_200_OK
-        )
-
-    def perform_update(self, serializer):
-        serializer.save(modified_by=self.request.user)
 
 
 
@@ -2116,12 +2078,21 @@ class ProjectMappingListCreateAPI(APIView):
                 created_by=request.user
             )
 
-        # Team Leader can see self-created and assigned mappings
+        # Team Leader can see self-created
         elif profile_name == "teamleader":
             mappings = mappings.filter(
                 Q(created_by=request.user) |
-                Q(team_leaders=request.user)
+                Q(modified_by=request.user)
             ).distinct()
+        # elif profile_name == "teamleader":
+        #     mappings = mappings.filter(
+        #         created_by=request.user
+        #     )
+        # elif profile_name == "teamleader":
+        #     mappings = mappings.filter(
+        #         Q(created_by=request.user) |
+        #         Q(team_leaders=request.user)
+        #     ).distinct()
 
         paginator = PageNumberPagination()
         paginated_mappings = paginator.paginate_queryset(
@@ -2187,19 +2158,15 @@ class ProjectMappingListCreateAPI(APIView):
 
 class ProjectMappingDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
-
     def get_profile_name(self, user):
         profile = getattr(user, 'profile', None)
-
         return (
             profile.name.strip().casefold().replace(" ", "")
             if profile else ""
         )
-
     # Common object permission
     def get_object(self, request, pk):
         profile_name = self.get_profile_name(request.user)
-
         if profile_name not in [
             "admin", "superadmin", "manager", "teamleader"
         ]:
@@ -2404,597 +2371,6 @@ class ProjectMappingDetailAPI(APIView):
         )
 
 
-# class ProjectMappingListCreateAPI(APIView):
-#     permission_classes = [IsAuthenticated]
-#     # Common profile helper
-#     def get_profile_name(self, user):
-#         return (
-#             user.profile.name.strip().casefold()
-#             if user.profile else ""
-#         )
-    
-#     def get(self, request):
-#         profile_name = self.get_profile_name(request.user)
-
-#         if profile_name not in ["admin", "super admin", "manager", "teamleader"]:
-#             return Response(
-#                 {"error": "You do not have permission to view project mappings."},
-#                 status=status.HTTP_403_FORBIDDEN
-#             )
-
-#         mappings = (
-#             ProjectMapping.objects
-#             .select_related(
-#                 "project",
-#                 "project__project_type",
-#                 "project__project_status",
-#                 "project__manager"
-#             )
-#             .prefetch_related(
-#                 "team_leaders",
-#                 "team_leaders__profile",
-#                 "developers",
-#                 "developers__profile"
-#             )
-#             .filter(project__is_deleted=False)
-#             .order_by("-id")
-#         )
-
-#         # Admin cannot see Super Admin-created mappings
-#         if profile_name == "admin":
-#             mappings = mappings.exclude(
-#                 created_by__profile__name__iexact="Super Admin"
-#             )
-
-#         # Manager can see only mappings created by themselves
-#         elif profile_name == "manager":
-#             mappings = mappings.filter(created_by=request.user)
-
-#         # Team Leader can see only mappings created by themselves
-#         elif profile_name == "teamleader":
-#             mappings = mappings.filter(created_by=request.user)
-
-
-#         paginator = PageNumberPagination()
-#         paginated_mappings = paginator.paginate_queryset(mappings, request)
-
-#         serializer = ProjectMappingSerializer(
-#             paginated_mappings,
-#             many=True,
-#             context={"request": request}
-#         )
-
-#         return paginator.get_paginated_response(serializer.data)
-
-        
-#     def post(self, request):
-#         profile_name = self.get_profile_name(request.user)
-#         # Permission check
-#         if profile_name not in ["manager", "admin", "super admin", "teamleader"]:
-#             return Response(
-#                 {
-#                     "error": "You do not have permission to create project mapping."
-#                 },
-#                 status=status.HTTP_403_FORBIDDEN
-#             )
-
-#         # TeamLeader can send only project and developers
-#         if profile_name == "teamleader":
-#             if set(request.data.keys()) != {"project", "developers"}:
-#                 return Response(
-#                     {
-#                         "error": "You do not have permission ."
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST
-#                 )
-
-#         serializer = ProjectMappingSerializer(
-#             data=request.data,
-#             context={"request": request}
-#         )
-
-#         if serializer.is_valid():
-
-#             # Create a NEW mapping for every allowed role
-#             mapping = serializer.save(
-#                 created_by=request.user,
-#                 modified_by=request.user
-#             )
-
-#             response_serializer = ProjectMappingSerializer(
-#                 mapping,
-#                 context={"request": request}
-#             )
-
-#             return Response(
-#                 {
-#                     "message": "Project mapping created successfully.",
-#                     "data": response_serializer.data
-#                 },
-#                 status=status.HTTP_201_CREATED
-#             )
-
-#         return Response(
-#             serializer.errors,
-#             status=status.HTTP_400_BAD_REQUEST
-#         )
-
-# class ProjectMappingDetailAPI(APIView):
-#     permission_classes = [IsAuthenticated]
-#     # Common profile helper
-#     def get_profile_name(self, user):
-#         return (
-#             user.profile.name.strip().casefold()
-#             if user.profile else ""
-#         )
-
-#     def get_object(self, request, pk):
-#         profile_name = self.get_profile_name(request.user)
-
-#         if profile_name not in ["admin", "super admin", "manager", "teamleader"]:
-#             return None
-
-#         mappings = (
-#             ProjectMapping.objects
-#             .select_related(
-#                 "project",
-#                 "project__project_type",
-#                 "project__project_status",
-#                 "project__manager"
-#             )
-#             .prefetch_related(
-#                 "team_leaders",
-#                 "team_leaders__profile",
-#                 "developers",
-#                 "developers__profile"
-#             )
-#             .filter(
-#                 id=pk,
-#                 project__is_deleted=False
-#             )
-#         )
-
-#         if profile_name == "admin":
-#             mappings = mappings.exclude(
-#                 created_by__profile__name__iexact="Super Admin"
-#             )
-
-#         elif profile_name in ["manager", "teamleader"]:
-#             mappings = mappings.filter(created_by=request.user)
-
-#         return mappings.first()
-
-#     def get(self, request, pk):
-
-#         mapping = self.get_object(request, pk)
-
-#         if mapping is None:
-#             return Response(
-#                 {
-#                     "error": "You do not have permission to view this mapping."
-#                 },
-#                 status=status.HTTP_403_FORBIDDEN
-#             )
-
-#         serializer = ProjectMappingSerializer(
-#             mapping,
-#             context={"request": request}
-#         )
-
-#         return Response(
-#             serializer.data,
-#             status=status.HTTP_200_OK
-#         )
-
-#     # PUT: Complete update
-#     def put(self, request, pk):
-#         profile_name = (
-#             self.get_profile_name(request.user)
-#             .strip()
-#             .casefold()
-#             .replace(" ", "")
-#         )
-
-#         if profile_name not in ["superadmin", "admin", "manager", "teamleader"]:
-#             return Response(
-#                 {
-#                     "error": "You do not have permission to update project mapping."
-#                 },
-#                 status=status.HTTP_403_FORBIDDEN
-#             )
-
-#         # Get mapping according to profile permissions
-#         mappings = ProjectMapping.objects.filter(
-#             id=pk,
-#             project__is_deleted=False
-#         )
-
-#         if profile_name == "superadmin":
-#             pass
-
-#         elif profile_name == "admin":
-#             mappings = mappings.exclude(
-#                 created_by__profile__name__iexact="Super Admin"
-#             )
-
-#         elif profile_name in ["manager", "teamleader"]:
-#             mappings = mappings.filter(
-#                 created_by=request.user
-#             )
-
-#         mapping = mappings.first()
-
-#         if mapping is None:
-#             return Response(
-#                 {
-#                     "error": "Mapping not found or you do not have permission."
-#                 },
-#                 status=status.HTTP_404_NOT_FOUND
-#             )
-
-#         # TeamLeader can update only developers
-#         if profile_name == "teamleader":
-#             if not request.data or set(request.data.keys()) != {"developers"}:
-#                 return Response(
-#                     {
-#                         "error": "TeamLeader can update only the developers field."
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST
-#                 )
-
-#             serializer = ProjectMappingSerializer(
-#                 mapping,
-#                 data=request.data,
-#                 partial=True,
-#                 context={"request": request}
-#             )
-
-#         else:
-#             # Super Admin, Admin and Manager: Complete update
-#             serializer = ProjectMappingSerializer(
-#                 mapping,
-#                 data=request.data,
-#                 context={"request": request}
-#             )
-
-#         if serializer.is_valid():
-#             updated_mapping = serializer.save(
-#                 modified_by=request.user
-#             )
-
-#             response_serializer = ProjectMappingSerializer(
-#                 updated_mapping,
-#                 context={"request": request}
-#             )
-
-#             return Response(
-#                 {
-#                     "message": "Project mapping updated successfully.",
-#                     "data": response_serializer.data
-#                 },
-#                 status=status.HTTP_200_OK
-#             )
-
-#         return Response(
-#             serializer.errors,
-#             status=status.HTTP_400_BAD_REQUEST
-#         )
-
-#         # PATCH: Partial update
-#     def patch(self, request, pk):
-#         profile_name = (
-#             self.get_profile_name(request.user)
-#             .strip()
-#             .casefold()
-#             .replace(" ", "")
-#         )
-
-#         if profile_name not in ["superadmin", "admin", "manager", "teamleader"]:
-#             return Response(
-#                 {
-#                     "error": "You do not have permission to update or delete project mapping."
-#                 },
-#                 status=status.HTTP_403_FORBIDDEN
-#             )
-
-#         # Get mapping according to profile permissions
-#         mappings = ProjectMapping.objects.filter(
-#             id=pk,
-#             project__is_deleted=False
-#         )
-
-#         if profile_name == "superadmin":
-#             pass
-
-#         elif profile_name == "admin":
-#             mappings = mappings.exclude(
-#                 created_by__profile__name__iexact="Super Admin"
-#             )
-
-#         elif profile_name in ["manager", "teamleader"]:
-#             mappings = mappings.filter(
-#                 created_by=request.user
-#             )
-
-#         mapping = mappings.first()
-
-#         if mapping is None:
-#             return Response(
-#                 {
-#                     "error": "Mapping not found or you do not have permission."
-#                 },
-#                 status=status.HTTP_404_NOT_FOUND
-#             )
-
-#         # TeamLeader can update only developers
-#         if profile_name == "teamleader":
-
-#             if not request.data or set(request.data.keys()) != {"developers"}:
-#                 return Response(
-#                     {
-#                         "error": "TeamLeader can update only the developers field."
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST
-#                 )
-
-#         else:
-#             # Empty body means delete mapping
-#             if not request.data:
-#                 mapping.delete()
-
-#                 return Response(
-#                     {
-#                         "message": "Project mapping deleted successfully."
-#                     },
-#                     status=status.HTTP_200_OK
-#                 )
-
-#         # Partial update
-#         serializer = ProjectMappingSerializer(
-#             mapping,
-#             data=request.data,
-#             partial=True,
-#             context={"request": request}
-#         )
-
-#         if serializer.is_valid():
-#             updated_mapping = serializer.save(
-#                 modified_by=request.user
-#             )
-
-#             response_serializer = ProjectMappingSerializer(
-#                 updated_mapping,
-#                 context={"request": request}
-#             )
-
-#             return Response(
-#                 {
-#                     "message": "Project mapping updated successfully.",
-#                     "data": response_serializer.data
-#                 },
-#                 status=status.HTTP_200_OK
-#             )
-
-#         return Response(
-#             serializer.errors,
-#             status=status.HTTP_400_BAD_REQUEST
-#         )
-
-
-class TaskStatusListCreateView(generics.ListCreateAPIView):
-    queryset = TaskStatus.objects.all().order_by('id')
-    serializer_class = TaskStatusSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_profile_name(self, user):
-        profile = getattr(user, 'profile', None)
-
-        return (
-            profile.name.strip().casefold().replace(" ", "")
-            if profile else ""
-        )
-
-    # GET
-    def get_queryset(self):
-        profile_name = self.get_profile_name(self.request.user)
-
-        queryset = TaskStatus.objects.all().order_by('id')
-
-        # Super Admin can GET all records
-        if profile_name == 'superadmin':
-            return queryset
-
-        # Admin cannot GET Super Admin-created records
-        if profile_name == 'admin':
-            return queryset.exclude(
-                created_by__profile__name__iexact='Super Admin'
-            )
-
-        # Manager can GET only own created records
-        if profile_name == 'manager':
-            return queryset.filter(created_by=self.request.user)
-
-        return TaskStatus.objects.none()
-
-    def list(self, request, *args, **kwargs):
-        profile_name = self.get_profile_name(request.user)
-
-        if profile_name not in ['admin', 'superadmin', 'manager']:
-            return Response(
-                {"message": "You do not have permission for this."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        return super().list(request, *args, **kwargs)
-
-    # POST
-    def create(self, request, *args, **kwargs):
-        profile_name = self.get_profile_name(request.user)
-
-        if profile_name not in ['admin', 'superadmin', 'manager']:
-            return Response(
-                {"message": "You do not have permission for this."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        return super().create(request, *args, **kwargs)
-
-    def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
-
-
-class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
-    queryset = TaskStatus.objects.all()
-    serializer_class = TaskStatusSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_profile_name(self, user):
-        profile = getattr(user, 'profile', None)
-
-        return (
-            profile.name.strip().casefold().replace(" ", "")
-            if profile else ""
-        )
-
-    # Common permission check
-    def check_task_status_permission(self, request, task_status, action):
-
-        logged_in_profile = self.get_profile_name(request.user)
-
-        creator_profile = (
-            self.get_profile_name(task_status.created_by)
-            if task_status.created_by else ""
-        )
-
-        # GET
-        if action == "retrieve":
-
-            if logged_in_profile == "superadmin":
-                return None
-
-            if logged_in_profile == "admin":
-                if creator_profile == "superadmin":
-                    return Response(
-                        {"message": "You do not have permission for this."},
-                        status=status.HTTP_403_FORBIDDEN
-                    )
-                return None
-
-            if logged_in_profile == "manager":
-                if task_status.created_by_id == request.user.id:
-                    return None
-
-            return Response(
-                {"message": "You do not have permission for this."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        # Only Super Admin, Admin and Manager
-        # can update/delete
-        if logged_in_profile not in ['superadmin', 'admin', 'manager']:
-            return Response(
-                {"message": "You do not have permission for this."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        # Default records cannot be updated or deleted
-        if task_status.is_default:
-            message = (
-                "This is default task status. It cannot be updated."
-                if action == "update"
-                else "This is default task status. It cannot be deleted."
-            )
-
-            return Response(
-                {"message": message},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Super Admin can update/delete all non-default records
-        if logged_in_profile == "superadmin":
-            return None
-
-        # Admin cannot update/delete Super Admin-created records
-        if logged_in_profile == "admin":
-            if creator_profile == "superadmin":
-                return Response(
-                    {"message": "You do not have permission for this."},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-            return None
-
-        # Manager can update/delete only own records
-        if logged_in_profile == "manager":
-            if task_status.created_by_id == request.user.id:
-                return None
-
-        return Response(
-            {"message": "You do not have permission for this."},
-            status=status.HTTP_403_FORBIDDEN
-        )
-
-    # GET single
-    def retrieve(self, request, *args, **kwargs):
-        task_status = self.get_object()
-
-        response = self.check_task_status_permission(
-            request, task_status, "retrieve"
-        )
-
-        if response:
-            return response
-
-        return super().retrieve(request, *args, **kwargs)
-
-    # PUT
-    def update(self, request, *args, **kwargs):
-        task_status = self.get_object()
-
-        response = self.check_task_status_permission(
-            request, task_status, "update"
-        )
-
-        if response:
-            return response
-
-        return super().update(request, *args, **kwargs)
-
-    # PATCH
-    def partial_update(self, request, *args, **kwargs):
-        task_status = self.get_object()
-
-        response = self.check_task_status_permission(
-            request, task_status, "update"
-        )
-
-        if response:
-            return response
-
-        return super().partial_update(request, *args, **kwargs)
-
-    # DELETE
-    def destroy(self, request, *args, **kwargs):
-        task_status = self.get_object()
-
-        response = self.check_task_status_permission(
-            request, task_status, "delete"
-        )
-
-        if response:
-            return response
-
-        task_status.delete()
-
-        return Response(
-            {"message": "Task status deleted successfully."},
-            status=status.HTTP_200_OK
-        )
-
-    # Save modified_by during update
-    def perform_update(self, serializer):
-        serializer.save(modified_by=self.request.user)
-
-
 # class TaskStatusListCreateView(generics.ListCreateAPIView):
 #     queryset = TaskStatus.objects.all().order_by('id')
 #     serializer_class = TaskStatusSerializer
@@ -3008,11 +2384,32 @@ class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 #             if profile else ""
 #         )
 
-#     # GET: Only Admin and Super Admin
+#     # GET
+#     def get_queryset(self):
+#         profile_name = self.get_profile_name(self.request.user)
+
+#         queryset = TaskStatus.objects.all().order_by('id')
+
+#         # Super Admin can GET all records
+#         if profile_name == 'superadmin':
+#             return queryset
+
+#         # Admin cannot GET Super Admin-created records
+#         if profile_name == 'admin':
+#             return queryset.exclude(
+#                 created_by__profile__name__iexact='Super Admin'
+#             )
+
+#         # Manager can GET only own created records
+#         if profile_name == 'manager':
+#             return queryset.filter(created_by=self.request.user)
+
+#         return TaskStatus.objects.none()
+
 #     def list(self, request, *args, **kwargs):
 #         profile_name = self.get_profile_name(request.user)
 
-#         if profile_name not in ['admin', 'superadmin']:
+#         if profile_name not in ['admin', 'superadmin', 'manager']:
 #             return Response(
 #                 {"message": "You do not have permission for this."},
 #                 status=status.HTTP_403_FORBIDDEN
@@ -3020,7 +2417,7 @@ class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 #         return super().list(request, *args, **kwargs)
 
-#     # POST: Admin, Super Admin and Manager
+#     # POST
 #     def create(self, request, *args, **kwargs):
 #         profile_name = self.get_profile_name(request.user)
 
@@ -3031,14 +2428,16 @@ class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 #             )
 
 #         return super().create(request, *args, **kwargs)
-#     # Save created_by automatically
+
 #     def perform_create(self, serializer):
 #         serializer.save(created_by=self.request.user)
+
 
 # class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 #     queryset = TaskStatus.objects.all()
 #     serializer_class = TaskStatusSerializer
 #     permission_classes = [IsAuthenticated]
+
 #     def get_profile_name(self, user):
 #         profile = getattr(user, 'profile', None)
 
@@ -3046,24 +2445,49 @@ class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 #             profile.name.strip().casefold().replace(" ", "")
 #             if profile else ""
 #         )
+
 #     # Common permission check
 #     def check_task_status_permission(self, request, task_status, action):
+
 #         logged_in_profile = self.get_profile_name(request.user)
-#         # GET: Only Admin and Super Admin
+
+#         creator_profile = (
+#             self.get_profile_name(task_status.created_by)
+#             if task_status.created_by else ""
+#         )
+
+#         # GET
 #         if action == "retrieve":
-#             if logged_in_profile not in ['admin', 'superadmin']:
-#                 return Response(
-#                     {"message": "You do not have permission for this."},
-#                     status=status.HTTP_403_FORBIDDEN
-#                 )
-#             return None
-#         # Only Admin, Super Admin and Manager
-#         if logged_in_profile not in ['admin', 'superadmin', 'manager']:
+
+#             if logged_in_profile == "superadmin":
+#                 return None
+
+#             if logged_in_profile == "admin":
+#                 if creator_profile == "superadmin":
+#                     return Response(
+#                         {"message": "You do not have permission for this."},
+#                         status=status.HTTP_403_FORBIDDEN
+#                     )
+#                 return None
+
+#             if logged_in_profile == "manager":
+#                 if task_status.created_by_id == request.user.id:
+#                     return None
+
 #             return Response(
 #                 {"message": "You do not have permission for this."},
 #                 status=status.HTTP_403_FORBIDDEN
 #             )
-#         # Default TaskStatus cannot be updated or deleted
+
+#         # Only Super Admin, Admin and Manager
+#         # can update/delete
+#         if logged_in_profile not in ['superadmin', 'admin', 'manager']:
+#             return Response(
+#                 {"message": "You do not have permission for this."},
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+
+#         # Default records cannot be updated or deleted
 #         if task_status.is_default:
 #             message = (
 #                 "This is default task status. It cannot be updated."
@@ -3075,11 +2499,6 @@ class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 #                 {"message": message},
 #                 status=status.HTTP_400_BAD_REQUEST
 #             )
-
-#         creator_profile = (
-#             self.get_profile_name(task_status.created_by)
-#             if task_status.created_by else ""
-#         )
 
 #         # Super Admin can update/delete all non-default records
 #         if logged_in_profile == "superadmin":
@@ -3104,7 +2523,7 @@ class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 #             status=status.HTTP_403_FORBIDDEN
 #         )
 
-#     # GET single TaskStatus
+#     # GET single
 #     def retrieve(self, request, *args, **kwargs):
 #         task_status = self.get_object()
 
@@ -3160,52 +2579,10 @@ class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 #             {"message": "Task status deleted successfully."},
 #             status=status.HTTP_200_OK
 #         )
+
 #     # Save modified_by during update
 #     def perform_update(self, serializer):
 #         serializer.save(modified_by=self.request.user)
-# class TaskStatusListCreateView(generics.ListCreateAPIView):
-#     queryset = TaskStatus.objects.all().order_by('id')
-#     serializer_class = TaskStatusSerializer
-#     permission_classes = [AllowAny]
-
-# class TaskStatusDetailView(generics.RetrieveUpdateDestroyAPIView):
-#     queryset = TaskStatus.objects.all()
-#     serializer_class = TaskStatusSerializer
-#     permission_classes = [AllowAny]
-#     def update(self, request, *args, **kwargs):
-#         task_status = self.get_object()
-#         if task_status.is_default:
-#             return Response(
-#                 {"message": "This is default task status. It cannot be updated."},
-#                 status=status.HTTP_400_BAD_REQUEST
-#             )
-#         return super().update(request, *args, **kwargs)
-
-#     def partial_update(self, request, *args, **kwargs):
-#         task_status = self.get_object()
-#         if task_status.is_default:
-#             return Response(
-#                 {"message": "This is default task status. It cannot be updated."},
-#                 status=status.HTTP_400_BAD_REQUEST
-#             )
-
-#         return super().partial_update(request, *args, **kwargs)
-
-#     def delete(self, request, *args, **kwargs):
-#         task_status = self.get_object()
-#         if task_status.is_default:
-#             return Response(
-#                 {"message": "This is default task status. It cannot be deleted."},
-#                 status=status.HTTP_400_BAD_REQUEST
-#             )
-
-#         task_status.delete()
-
-#         return Response(
-#             {"message": "Task status deleted successfully."},
-#             status=status.HTTP_200_OK
-#         )
-
 
 class ProfileUsersByIdView(APIView):
     permission_classes = [AllowAny]
@@ -3298,6 +2675,693 @@ class InactiveRecordsAPI(APIView): # show the list of inactive users, clients an
         else:
             serializer = serializer_class(page, many=True)
         return paginator.get_paginated_response(serializer.data)
+
+
+
+class MassUpdateAPI(APIView):
+    permission_classes = [IsAuthenticated]
+    # Only these fields can be mass updated.
+    ALLOWED_FIELDS = {
+        'user': ['first_name','last_name','profile','date_of_birth','gender','nationality','image',
+            'blood_group','phone','permanent_address','current_address','emergency_contact_name','emergency_contact_number',
+            'emergency_contact_relationship', ],
+
+        'client': ['first_name','last_name','address','country','contact_number',],
+
+        'project': ['project_type','description','project_status','client','client_user','manager','start_date','date_of_completion',],
+
+        'task': ['project','assign_to','description','status','deadline_date','completion_date',],
+
+        'subtask': ['task','assign_to','description','status','deadline_date','completion_date', ],   
+    }
+
+    SERIALIZERS = {
+        'user': UserSerializer,
+        'client': ClientSerializer,
+        'project': ProjectSerializer,
+        'task': ProjectTaskSerializer,
+        'subtask': ProjectSubTaskSerializer,
+    }
+    def get_profile_name(self, user):
+        profile = getattr(user, 'profile', None)
+        return (
+            profile.name.strip().casefold().replace(" ", "")
+            if profile else ""
+        )
+
+    # Get active records
+    def get_model_queryset(self, model):
+        if model == 'user':
+            return User.objects.filter(status='Active')
+
+        if model == 'client':
+            return Client.objects.filter(status='Active')
+
+        if model == 'project':
+            return Project.objects.filter(is_deleted=False)
+
+        if model == 'task':
+            return ProjectTask.objects.filter(is_deleted=False)
+
+        if model == 'subtask':
+            return ProjectSubTask.objects.filter(is_deleted=False)
+
+        return None
+
+    # Check permission for each record
+    def has_update_permission(self, user, obj, model):
+        profile_name = self.get_profile_name(user)
+
+        creator_profile = (
+            self.get_profile_name(obj.created_by)
+            if getattr(obj, 'created_by', None)
+            else ""
+        )
+
+        # USER
+        if model == 'user':
+            if profile_name == 'superadmin':
+                return True
+
+            if profile_name == 'admin':
+                return creator_profile != 'superadmin'
+
+            return obj.id == user.id
+
+        # CLIENT
+        if model == 'client':
+
+            if profile_name in ['admin', 'superadmin']:
+                return True
+
+            return obj.created_by_id == user.id
+
+        # PROJECT
+        if model == 'project':
+
+            accessible_projects = get_accessible_projects(
+                user,
+                Project.objects.filter(is_deleted=False)
+            )
+
+            return (
+                accessible_projects.filter(id=obj.id).exists()
+                and can_update_project(user, obj)
+            )
+
+        # TASK
+        if model == 'task':
+            accessible_tasks = get_accessible_tasks(
+                user,
+                ProjectTask.objects.filter(is_deleted=False)
+            )
+
+            if not accessible_tasks.filter(id=obj.id).exists():
+                return False
+
+            task_detail = ProjectTaskDetailAPI()
+
+            return task_detail.has_task_modify_permission(
+                user,
+                obj
+            )
+
+        # SUBTASK
+        if model == 'subtask':
+            accessible_subtasks = get_accessible_subtasks(
+                user,
+                ProjectSubTask.objects.filter(is_deleted=False)
+            )
+
+            if not accessible_subtasks.filter(id=obj.id).exists():
+                return False
+
+            subtask_detail = ProjectSubTaskDetailAPI()
+            return subtask_detail.has_modify_permission(
+                user,
+                obj
+            )
+
+        return False
+
+    @transaction.atomic
+    def patch(self, request):
+        # 1. Get request data
+        model = request.data.get('model')
+        ids = request.data.get('ids')
+        field = request.data.get('field')
+        # 2. Model validation
+        if not isinstance(model, str):
+            return Response(
+                {'error': 'Please provide a valid model name.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        model = model.strip().casefold()
+        if model not in self.ALLOWED_FIELDS:
+            return Response(
+                {
+                    'error': 'Invalid model name.',
+                    'allowed_models': list(self.ALLOWED_FIELDS.keys())
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 3. IDs validation
+        if not isinstance(ids, list) or not ids:
+            return Response(
+                {'error': 'Please provide a non-empty list of IDs.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if any(type(pk) is not int or pk <= 0 for pk in ids):
+            return Response(
+                {'error': 'IDs must be positive integers.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if len(ids) != len(set(ids)):
+            return Response(
+                {'error': 'Duplicate IDs are not allowed.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 4. Field validation
+        if not isinstance(field, str) or not field.strip():
+            return Response(
+                {'error': 'Please provide a valid field name.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        field = field.strip()
+
+        if field not in self.ALLOWED_FIELDS[model]:
+            return Response(
+                {
+                    'error': f'{field} cannot be mass updated for {model}.',
+                    'allowed_fields': self.ALLOWED_FIELDS[model]
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 5. Value validation
+        if 'value' not in request.data:
+            return Response(
+                {'error': 'Please provide a value to update.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        value = request.data.get('value')
+
+        # Developers can update only Task/SubTask status
+        profile_name = self.get_profile_name(request.user)
+
+        if model == 'task' and profile_name == 'developer':
+            if field != 'status':
+                return Response(
+                    {
+                        'error': 'Developer can update only Task status.'
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+        if model == 'subtask' and profile_name == 'developer':
+            if field != 'status':
+                return Response(
+                    {
+                        'error': 'Developer can update only SubTask status.'
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+        # 6. Get active records
+        queryset = self.get_model_queryset(model)
+
+        objects = list(
+            queryset.filter(id__in=ids)
+        )
+
+        found_ids = {obj.id for obj in objects}
+
+        missing_ids = [
+            pk for pk in ids
+            if pk not in found_ids
+        ]
+
+        if missing_ids:
+            return Response(
+                {
+                    'error': 'Some records were not found or are inactive/deleted.',
+                    'missing_ids': missing_ids
+                },
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Keep records in the same order as request IDs
+        objects_dict = {
+            obj.id: obj for obj in objects
+        }
+
+        objects = [
+            objects_dict[pk] for pk in ids
+        ]
+
+        # 7. Check permission for ALL records first
+        for obj in objects:
+
+            if not self.has_update_permission(
+                request.user,
+                obj,
+                model
+            ):
+                return Response(
+                    {
+                        'error': (
+                            f'You do not have permission to update '
+                            f'{model} ID {obj.id}.'
+                        ),
+                        'failed_id': obj.id
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+        # 8. Validate every record before saving anything
+        serializer_class = self.SERIALIZERS[model]
+
+        validated_serializers = []
+        validation_errors = {}
+
+        for obj in objects:
+
+            serializer = serializer_class(
+                obj,
+                data={field: value},
+                partial=True,
+                context={'request': request}
+            )
+
+            if serializer.is_valid():
+                validated_serializers.append(serializer)
+
+            else:
+                validation_errors[obj.id] = serializer.errors
+
+        if validation_errors:
+            return Response(
+                {
+                    'error': 'Mass update validation failed. No records were updated.',
+                    'validation_errors': validation_errors
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 9. Save all records only after every validation succeeds
+        for serializer in validated_serializers:
+            serializer.save(
+                modified_by=request.user
+            )
+
+        # 10. Success response
+        return Response(
+            {
+                'message': (
+                    f'{len(objects)} {model} records '
+                    f'updated successfully.'
+                ),
+                'model': model,
+                'field': field,
+                'updated_ids': ids
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+
+class MassDeleteAPI(APIView):
+    permission_classes = [IsAuthenticated]
+    def get_profile_name(self, user):
+        profile = getattr(user, 'profile', None)
+
+        return (
+            profile.name.strip().casefold().replace(" ", "")
+            if profile else ""
+        )
+
+    def get_model_queryset(self, model):
+        if model == 'user':
+            return User.objects.filter(status='Active')
+
+        if model == 'client':
+            return Client.objects.filter(status='Active')
+
+        if model == 'project':
+            return Project.objects.filter(is_deleted=False)
+
+        if model == 'task':
+            return ProjectTask.objects.filter(is_deleted=False)
+
+        if model == 'subtask':
+            return ProjectSubTask.objects.filter(is_deleted=False)
+
+        if model == 'profile':
+            return Profile.objects.all()
+
+        if model == 'project_type':
+            return ProjectType.objects.all()
+
+        if model == 'status':
+            return Status.objects.all()
+
+        if model == 'task_comment':
+            return TaskComment.objects.filter(
+                Q(task__is_deleted=False) |
+                Q(subtask__is_deleted=False)
+            ).select_related(
+                'created_by__profile',
+                'task',
+                'subtask',
+                'subtask__task'
+            )
+
+        if model == 'project_attachment':
+            return ProjectAttachment.objects.select_related(
+                'project',
+                'project__created_by__profile'
+            )
+
+        return None
+
+    def has_permission(self, user, obj, model):
+        profile_name = self.get_profile_name(user)
+
+        creator_profile = (
+            self.get_profile_name(obj.created_by)
+            if getattr(obj, 'created_by', None)
+            else ""
+        )
+
+        # USER
+        if model == 'user':
+            if profile_name == 'superadmin':
+                return True
+
+            if profile_name == 'admin':
+                return creator_profile != 'superadmin'
+
+            return False
+
+        # CLIENT
+        if model == 'client':
+            if profile_name in ['admin', 'superadmin']:
+                return True
+
+            return obj.created_by_id == user.id
+
+        # PROJECT
+        if model == 'project':
+            if profile_name not in ['admin', 'superadmin']:
+                return False
+
+            accessible_projects = get_accessible_projects(
+                user,
+                Project.objects.filter(is_deleted=False)
+            )
+
+            return accessible_projects.filter(id=obj.id).exists()
+
+        # TASK
+        if model == 'task':
+            if profile_name == 'superadmin':
+                return True
+
+            if profile_name == 'admin':
+                return creator_profile != 'superadmin'
+
+            if profile_name == 'manager':
+                return (
+                    obj.created_by_id == user.id
+                    and obj.project
+                    and obj.project.manager_id == user.id
+                )
+
+            if profile_name == 'teamleader':
+                is_mapped = ProjectMapping.objects.filter(
+                    project=obj.project,
+                    team_leaders=user
+                ).exists()
+
+                return obj.created_by_id == user.id and is_mapped
+
+            return False
+
+        # SUBTASK
+        if model == 'subtask':
+            if profile_name == 'superadmin':
+                return True
+
+            if profile_name == 'admin':
+                return creator_profile != 'superadmin'
+
+            if profile_name in ['manager', 'teamleader']:
+                return obj.created_by_id == user.id
+
+            return False
+
+        # PROFILE
+        if model == 'profile':
+            if profile_name not in ['admin', 'superadmin']:
+                return False
+
+            if obj.is_default:
+                return False
+
+            if profile_name == 'admin' and creator_profile == 'superadmin':
+                return False
+
+            return True
+
+        # PROJECT TYPE
+        if model == 'project_type':
+            if profile_name not in ['admin', 'superadmin', 'manager']:
+                return False
+
+            if obj.is_default:
+                return False
+
+            if profile_name == 'superadmin':
+                return True
+
+            if profile_name == 'admin':
+                return creator_profile != 'superadmin'
+
+            if profile_name == 'manager':
+                return obj.created_by_id == user.id
+
+            return False
+
+        # COMMON STATUS
+        if model == 'status':
+            if profile_name not in ['admin', 'superadmin', 'manager']:
+                return False
+
+            if obj.is_default:
+                return False
+
+            if profile_name == 'superadmin':
+                return True
+
+            if profile_name == 'admin':
+                return creator_profile != 'superadmin'
+
+            if profile_name == 'manager':
+                return obj.created_by_id == user.id
+
+            return False
+
+        # TASK COMMENT
+        if model == 'task_comment':
+            accessible_comments = get_accessible_task_comments(
+                user,
+                TaskComment.objects.filter(id=obj.id)
+            )
+
+            return (
+                accessible_comments.exists()
+                and can_delete_task_comment(user, obj)
+            )
+
+        # PROJECT ATTACHMENT
+        if model == 'project_attachment':
+            if profile_name not in ['admin', 'superadmin']:
+                return False
+
+            if not obj.project:
+                return False
+
+            accessible_projects = get_accessible_projects(
+                user,
+                Project.objects.filter(is_deleted=False)
+            )
+
+            return accessible_projects.filter(
+                id=obj.project_id
+            ).exists()
+
+        return False
+
+    def perform_delete(self, obj, model, user):
+
+        # USER - Soft delete
+        if model == 'user':
+            obj.status = 'Inactive'
+            obj.modified_by = user
+            obj.save(update_fields=[
+                'status',
+                'modified_by',
+                'modified_at'
+            ])
+            return
+
+        # CLIENT - Soft delete
+        if model == 'client':
+            obj.status = 'Inactive'
+            obj.modified_by = user
+            obj.save(update_fields=[
+                'status',
+                'modified_by',
+                'modified_at'
+            ])
+            return
+
+        # PROJECT - Soft delete
+        if model == 'project':
+            obj.is_deleted = True
+            obj.deleted_at = timezone.now()
+            obj.modified_by = user
+            obj.save(update_fields=[
+                'is_deleted',
+                'deleted_at',
+                'modified_by',
+                'modified_at'
+            ])
+            return
+
+        # TASK - Soft delete
+        if model == 'task':
+            obj.is_deleted = True
+            obj.modified_by = user
+            obj.save(update_fields=[
+                'is_deleted',
+                'modified_by',
+                'modified_at'
+            ])
+            return
+
+        # SUBTASK - Soft delete
+        if model == 'subtask':
+            obj.is_deleted = True
+            obj.modified_by = user
+            obj.save(update_fields=[
+                'is_deleted',
+                'modified_by',
+                'modified_at'
+            ])
+            return
+
+        # Remaining models - Hard delete
+        obj.delete()
+
+    @transaction.atomic
+    def delete(self, request):
+
+        model = request.data.get('model')
+        ids = request.data.get('ids')
+        allowed_models = ['user','client','project','task','subtask','profile','project_type','status','task_comment','project_attachment' ]
+        # Model validation
+        if not isinstance(model, str):
+            return Response(
+                {'error': 'Please provide a valid model name.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        model = model.strip().casefold()
+        if model not in allowed_models:
+            return Response(
+                {
+                    'error': 'Invalid model name.',
+                    'allowed_models': allowed_models
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # IDs validation
+        if not isinstance(ids, list) or not ids:
+            return Response(
+                {'error': 'Please provide a non-empty list of IDs.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if any(type(pk) is not int or pk <= 0 for pk in ids):
+            return Response(
+                {'error': 'IDs must be positive integers.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if len(ids) != len(set(ids)):
+            return Response(
+                {'error': 'Duplicate IDs are not allowed.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Get records
+        queryset = self.get_model_queryset(model)
+
+        objects = list(
+            queryset.filter(id__in=ids)
+        )
+
+        found_ids = {obj.id for obj in objects}
+
+        missing_ids = [
+            pk for pk in ids
+            if pk not in found_ids
+        ]
+
+        if missing_ids:
+            return Response(
+                {
+                    'error': 'Some records were not found.',
+                    'missing_ids': missing_ids
+                },
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Check all permissions before deleting anything
+        for obj in objects:
+            if not self.has_permission(request.user, obj, model):
+                return Response(
+                    {
+                        'error': (
+                            f'You do not have permission to delete '
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+        # Delete all records
+        for obj in objects:
+            self.perform_delete(obj, model, request.user)
+
+        return Response(
+            {
+                'message': (
+                    f'{len(objects)} {model} records '
+                    f'deleted successfully.'
+                ),
+                'deleted_ids': ids
+            },
+            status=status.HTTP_200_OK
+        )
+
 
 class RestoreUserAPI(APIView):
     permission_classes = [AllowAny]
@@ -3515,7 +3579,7 @@ class RestoreProjectAPI(APIView):
     )
 
     # Change project_status from Inactive to Active
-        active_status = ProjectStatus.objects.filter(
+        active_status = Status.objects.filter(
             name__iexact='Active'
         ).first()
 
@@ -3524,18 +3588,6 @@ class RestoreProjectAPI(APIView):
                 id__in=restored_ids,
                 project_status__name__iexact='Inactive'
             ).update(project_status=active_status)
-        # deleted_projects.update(
-        #     is_deleted=False,
-        #     deleted_at=None
-        # )
-
-        # Change project_status from Inactive to Active
-        # Project.objects.filter(
-        #     id__in=restored_ids,
-        #     project_status__iexact='Inactive'
-        # ).update(project_status='Active')
-
-        # Find projects that are already active
         active_ids = list(
             Project.objects.filter(
                 id__in=ids,
@@ -3581,6 +3633,9 @@ class RestoreProjectAPI(APIView):
             status=status.HTTP_200_OK
         )
 
+
+
+
 class ProjectTaskListCreateAPI(APIView):
     permission_classes = [IsAuthenticated]
     def get_queryset(self):
@@ -3597,21 +3652,46 @@ class ProjectTaskListCreateAPI(APIView):
         )
 
     def get(self, request):
+        profile_name = (
+            request.user.profile.name.strip().casefold().replace(" ", "")
+            if request.user.profile else ""
+        )
+
+        allowed_profiles = [
+            'superadmin',
+            'admin',
+            'manager',
+            'teamleader',
+            'developer'
+        ]
+
+        # Check GET permission
+        if profile_name not in allowed_profiles:
+            return Response(
+                {"error": "You do not have permission for this."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         tasks = self.get_queryset()
+
         tasks = get_accessible_tasks(
             request.user,
             tasks
         )
+
         paginator = PageNumberPagination()
+
         paginated_tasks = paginator.paginate_queryset(
             tasks,
             request
         )
+
         serializer = ProjectTaskSerializer(
             paginated_tasks,
             many=True,
             context={'request': request}
         )
+
         return paginator.get_paginated_response(serializer.data)
 
     def post(self, request):
@@ -3753,46 +3833,7 @@ class ProjectTaskDetailAPI(APIView):
             return task.assign_to_id == user.id
 
         return False
-
-
-    # def has_task_modify_permission(self, user, task):
-    #     profile_name = (
-    #         user.profile.name.strip().casefold().replace(" ", "")
-    #         if user.profile else ""
-    #     )
-    #     # Admin and Super Admin can update all tasks
-    #     if profile_name in ['admin', 'superadmin']:
-    #         return True
-    #     # Manager can update only their created tasks
-    #     # in their managed project
-    #     if profile_name == 'manager':
-    #         return (
-    #             task.created_by_id == user.id
-    #             and task.project
-    #             and task.project.manager_id == user.id
-    #         )
-    #     # Check whether Team Leader is mapped to this project
-    #     is_mapped = ProjectMapping.objects.filter(
-    #         project=task.project,
-    #         team_leaders=user
-    #     ).exists()
-
-    #     # Team Leader who created the task can update all editable fields
-    #     if profile_name == 'teamleader':
-    #         if task.created_by_id == user.id and is_mapped:
-    #             return True
-
-    #         # Assigned Team Leader can update limited fields
-    #         # return task.assign_to.filter(id=user.id).exists()
-    #         return task.assign_to_id == user.id
-
-    #     # Assigned Developer can update limited fields
-    #     if profile_name == 'developer':
-    #         return task.assign_to_id == user.id
-    #         # return task.assign_to.filter(id=user.id).exists()
-
-    #     return False
-
+ 
     def has_task_delete_permission(self, user, task):
         profile_name = (
             user.profile.name.strip().casefold().replace(" ", "")
@@ -3851,54 +3892,7 @@ class ProjectTaskDetailAPI(APIView):
 
         except ProjectTask.DoesNotExist:
             return None
-
-    # def get_task(self, pk, request):
-    #     try:
-    #         tasks = ProjectTask.objects.filter(
-    #             is_deleted=False
-    #         ).select_related('project','project__project_type','project__project_status','assign_by','assign_by__profile',
-    #             'status','created_by__profile','modified_by__profile'
-    #         ).prefetch_related('assign_to__profile')
-    #         tasks = get_accessible_tasks( request.user,tasks)
-    #         return tasks.get(pk=pk)
-    #     except ProjectTask.DoesNotExist:
-    #         return None
-        
-    # def has_task_modify_permission(self, user, task):
-    #     profile_name = (
-    #         user.profile.name.strip().casefold()
-    #         if user.profile else ""
-    #     )
-    #     # Admin and Super Admin can modify any task
-    #     if profile_name in ['admin', 'super admin']:
-    #         return True
-    #     # Manager and Team Leader can modify
-    #     # only tasks created by themselves
-    #     if profile_name in ['manager', 'team leader']:
-    #         return task.created_by_id == user.id
-
-    #     return False
-    
-    # def get_task(self, pk, request):
-    #     try:
-    #         tasks = ProjectTask.objects.filter(
-    #             is_deleted=False
-    #         ).select_related(
-    #             'project',
-    #             'assign_by',
-    #             'assign_to',
-    #             'assign_by__profile',
-    #             'assign_to__profile'
-    #         )
-    #         tasks = get_accessible_tasks(
-    #             request.user,
-    #             tasks
-    #         )
-    #         return tasks.get(pk=pk)
-    #     except ProjectTask.DoesNotExist:
-    #         return None
-
-    # GET - Retrieve single task
+   
     def get(self, request, pk):
         task = self.get_task(pk,request)
         if task is None:
@@ -3956,24 +3950,17 @@ class ProjectTaskDetailAPI(APIView):
         )
 
     def patch(self, request, pk):
-        task = self.get_task(pk,request)
-        if task is None:
+        try:
+            task = ProjectTask.objects.get(
+                pk=pk,
+                is_deleted=False
+            )
+        except ProjectTask.DoesNotExist:
             return Response(
                 {'error': 'Task not found.'},
                 status=status.HTTP_404_NOT_FOUND
             )
-
-    #     try:
-    #         task = ProjectTask.objects.get(
-    #             pk=pk,
-    #             is_deleted=False
-    #         )
-    #     except ProjectTask.DoesNotExist:
-    #         return Response(
-    #             {'error': 'Task not found.'},
-    #             status=status.HTTP_404_NOT_FOUND
-    #         )
-        # PATCH without content - Soft Delete
+     
         # if not request.data:
         if request.data.get('action') == 'delete':
             if not self.has_task_delete_permission(request.user, task):
@@ -4083,79 +4070,6 @@ def get_accessible_task_comments(user, queryset):
         Q(subtask__task__assign_to=user)
     ).distinct()
 
-
-# def can_access_task_comments(user, task):
-#     profile_name = (
-#         user.profile.name.strip().casefold()
-#         if user.profile else ""
-#     )
-
-#     # Super Admin and Admin can comment on all tasks
-#     if profile_name in ['super admin', 'admin']:
-#         return True
-
-#     # Other users can comment only if they created
-#     # the task or are assigned to the task
-#     if task.created_by_id == user.id:
-#         return True
-
-#     if task.assign_to.id==user.id:
-#         return True
-
-#     return False
-
-# def get_accessible_task_comments(user, queryset):
-#     profile_name = (
-#         user.profile.name.strip().casefold()
-#         if user.profile else ""
-#     )
-#     # Super Admin can see all comments
-#     if profile_name == 'super admin':
-#         return queryset
-#     # Admin cannot see comments created by Super Admin
-#     if profile_name == 'admin':
-#         return queryset.exclude(
-#             user__profile__name__iexact='Super Admin'
-#         )
-#     # Other users can see comments on tasks
-#     # created by them or assigned to them
-#     return queryset.filter(
-#         Q(task__created_by=user) |
-#         Q(task__assign_to=user)
-#     ).distinct()
-
-# def can_access_task_comments(user, task):
-#     profile_name = (
-#         user.profile.name.strip().casefold()
-#         if user.profile else ""
-#     )
-#     # Super Admin and Admin can comment on all tasks
-#     if profile_name in ['super admin', 'admin']:
-#         return True
-#     # Other users can comment only on tasks assigned by them or assigned to them
-#     if user.id in [task.assign_by_id, task.assign_to_id]:
-#         return True
-#     return False
-
-# def get_accessible_task_comments(user, queryset):
-#     profile_name = (
-#         user.profile.name.strip().casefold()
-#         if user.profile else ""
-#     )
-#     # Super Admin can see all comments
-#     if profile_name == 'super admin':
-#         return queryset
-#     # Admin cannot see comments created by Super Admin
-#     if profile_name == 'admin':
-#         return queryset.exclude(
-#             user__profile__name__iexact='Super Admin'
-#         )
-#     # Other users can see comments only on tasks assigned by them or assigned to them
-#     return queryset.filter(
-#         Q(task__assign_by=user) |
-#         Q(task__assign_to=user)
-#     ).distinct()
-
 def can_update_task_comment(user, comment):
     return comment.created_by_id == user.id
 
@@ -4221,13 +4135,6 @@ class TaskCommentListCreateAPI(APIView):
             )
             .order_by('-id')
         )
-    # def get_queryset(self):
-    #     return (
-    #         TaskComment.objects
-    #         .filter(task__is_deleted=False)
-    #         .select_related('task', 'user')
-    #         .order_by('-id')
-    #     )
 
     def get(self, request):
         comments = self.get_queryset()
@@ -4291,33 +4198,6 @@ class TaskCommentListCreateAPI(APIView):
             status=status.HTTP_400_BAD_REQUEST
         )
     
-    # def post(self, request):
-    #     serializer = TaskCommentSerializer(
-    #         data=request.data,
-    #         context={'request': request}
-    #     )
-    #     if serializer.is_valid():
-    #         task = serializer.validated_data.get('task')
-    #         # Check whether user can comment on this task
-    #         if not can_access_task_comments(request.user, task):
-    #             return Response(
-    #                 {'error': 'You do not have permission to comment on this task.'},
-    #                 status=status.HTTP_403_FORBIDDEN
-    #             )
-    #         comment = serializer.save(user=request.user)
-    #         response_serializer = TaskCommentSerializer(
-    #             comment,
-    #             context={'request': request}
-    #         )
-    #         return Response(
-    #             response_serializer.data,
-    #             status=status.HTTP_201_CREATED
-    #         )
-    #     return Response(
-    #         serializer.errors,
-    #         status=status.HTTP_400_BAD_REQUEST
-    #     )
-
 class TaskCommentDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
     def get_object(self, pk, request):
@@ -4367,33 +4247,7 @@ class TaskCommentDetailAPI(APIView):
             serializer.data,
             status=status.HTTP_200_OK
         )
-    # def get_object(self, pk, request):
-    #     comments = TaskComment.objects.select_related('task','user','user__profile'
-    #     ).filter(
-    #         task__is_deleted=False
-    #     )
-
-    #     comments = get_accessible_task_comments(
-    #         request.user,
-    #         comments
-    #     )
-
-    #     return get_object_or_404(comments, pk=pk)
-    # def get(self, request, pk):
-    #     comment = self.get_object(pk,request)
-    #     if not can_access_task_comments(request.user, comment.task):
-    #         return Response(
-    #             {'error': 'You do not have permission to view this comment.'},
-    #             status=status.HTTP_403_FORBIDDEN
-    #         )
-    #     serializer = TaskCommentSerializer(
-    #         comment,
-    #         context={'request': request}
-    #     )
-    #     return Response(
-    #         serializer.data,
-    #         status=status.HTTP_200_OK
-    #     )
+ 
     def put(self, request, pk):
         comment = self.get_object(pk,request)
         if not can_update_task_comment(request.user, comment):
@@ -4813,6 +4667,222 @@ class ProjectSubTaskDetailAPI(APIView):
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
         )
+
+
+class StatusListCreateView(generics.ListCreateAPIView):
+    queryset = Status.objects.all().order_by('id')
+    serializer_class = StatusSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_profile_name(self, user):
+        profile = getattr(user, 'profile', None)
+
+        return (
+            profile.name.strip().casefold().replace(" ", "")
+            if profile else ""
+        )
+
+    # GET
+    def get_queryset(self):
+        profile_name = self.get_profile_name(self.request.user)
+
+        queryset = Status.objects.all().order_by('id')
+
+        if profile_name == 'superadmin':
+            return queryset
+
+        if profile_name == 'admin':
+            return queryset.exclude(
+                created_by__profile__name__iexact='Super Admin'
+            )
+
+        if profile_name == 'manager':
+            return queryset.filter(created_by=self.request.user)
+
+        return Status.objects.none()
+
+    def list(self, request, *args, **kwargs):
+        profile_name = self.get_profile_name(request.user)
+
+        if profile_name not in ['admin', 'superadmin', 'manager']:
+            return Response(
+                {"message": "You do not have permission for this."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        return super().list(request, *args, **kwargs)
+
+    # POST
+    def create(self, request, *args, **kwargs):
+        profile_name = self.get_profile_name(request.user)
+
+        if profile_name not in ['admin', 'superadmin', 'manager']:
+            return Response(
+                {"message": "You do not have permission for this."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        return super().create(request, *args, **kwargs)
+
+    # def perform_create(self, serializer):
+    #     serializer.save(created_by=self.request.user)
+    def perform_create(self, serializer):
+        profile_name = self.get_profile_name(self.request.user)
+        serializer.save(
+            created_by=self.request.user,
+            is_default=profile_name in ['admin', 'superadmin']
+        )
+
+
+class StatusDetailView(generics.RetrieveUpdateDestroyAPIView):
+    queryset = Status.objects.all()
+    serializer_class = StatusSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_profile_name(self, user):
+        profile = getattr(user, 'profile', None)
+
+        return (
+            profile.name.strip().casefold().replace(" ", "")
+            if profile else ""
+        )
+
+    # Common permission check
+    def check_status_permission(self, request, status_obj, action):
+
+        logged_in_profile = self.get_profile_name(request.user)
+
+        creator_profile = (
+            self.get_profile_name(status_obj.created_by)
+            if status_obj.created_by else ""
+        )
+
+        # GET
+        if action == "retrieve":
+
+            if logged_in_profile == "superadmin":
+                return None
+
+            if logged_in_profile == "admin":
+                if creator_profile == "superadmin":
+                    return Response(
+                        {"message": "You do not have permission for this."},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+                return None
+
+            if logged_in_profile == "manager":
+                if status_obj.created_by_id == request.user.id:
+                    return None
+
+            return Response(
+                {"message": "You do not have permission for this."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Only Super Admin, Admin and Manager can update/delete
+        if logged_in_profile not in ['superadmin', 'admin', 'manager']:
+            return Response(
+                {"message": "You do not have permission for this."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Default records cannot be updated or deleted
+        if status_obj.is_default:
+            message = (
+                "This is default status. It cannot be updated."
+                if action == "update"
+                else "This is default status. It cannot be deleted."
+            )
+
+            return Response(
+                {"message": message},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Super Admin can update/delete all non-default records
+        if logged_in_profile == "superadmin":
+            return None
+
+        # Admin cannot update/delete Super Admin-created records
+        if logged_in_profile == "admin":
+            if creator_profile == "superadmin":
+                return Response(
+                    {"message": "You do not have permission for this."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            return None
+
+        # Manager can update/delete only own-created records
+        if logged_in_profile == "manager":
+            if status_obj.created_by_id == request.user.id:
+                return None
+
+        return Response(
+            {"message": "You do not have permission for this."},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    # GET single
+    def retrieve(self, request, *args, **kwargs):
+        status_obj = self.get_object()
+
+        response = self.check_status_permission(
+            request, status_obj, "retrieve"
+        )
+
+        if response:
+            return response
+
+        return super().retrieve(request, *args, **kwargs)
+
+    # PUT
+    def update(self, request, *args, **kwargs):
+        status_obj = self.get_object()
+
+        response = self.check_status_permission(
+            request, status_obj, "update"
+        )
+
+        if response:
+            return response
+
+        return super().update(request, *args, **kwargs)
+
+    # PATCH
+    def partial_update(self, request, *args, **kwargs):
+        status_obj = self.get_object()
+
+        response = self.check_status_permission(
+            request, status_obj, "update"
+        )
+
+        if response:
+            return response
+
+        return super().partial_update(request, *args, **kwargs)
+
+    # DELETE
+    def destroy(self, request, *args, **kwargs):
+        status_obj = self.get_object()
+
+        response = self.check_status_permission(
+            request, status_obj, "delete"
+        )
+
+        if response:
+            return response
+
+        status_obj.delete()
+
+        return Response(
+            {"message": "Status deleted successfully."},
+            status=status.HTTP_200_OK
+        )
+
+    def perform_update(self, serializer):
+        serializer.save(modified_by=self.request.user)
+
 
 
 

@@ -12,6 +12,13 @@ class BaseModel(models.Model):
 
     class Meta:
         abstract = True
+
+class Status(BaseModel):
+    name = models.CharField(max_length=100, unique=True)
+    is_default = models.BooleanField(default=False)
+
+    def __str__(self):
+        return self.name
  
 
 class User(AbstractUser,BaseModel):
@@ -94,7 +101,17 @@ class Project(BaseModel):
     description = models.TextField(null = True,blank=True)
     start_date = models.DateField(null=True, blank=True)
     date_of_completion = models.DateField(null=True, blank=True)
-    project_status = models.ForeignKey('ProjectStatus',on_delete=models.PROTECT,related_name='projects',null=True,blank=True)  
+    project_status = models.ForeignKey('Status',on_delete=models.PROTECT,related_name='projects',null=True,blank=True)
+    
+    
+
+#     project_status_new = models.ForeignKey(
+#     'Status',
+#     on_delete=models.PROTECT,
+#     related_name='new_projects',
+#     null=True,
+#     blank=True
+# )  
     client = models.ForeignKey( # project kis client ke liye h
         'Client',on_delete=models.PROTECT,related_name='projects',null=True, blank=True)
     client_user = models.ForeignKey('User',on_delete=models.PROTECT,related_name='client_user_projects',
@@ -114,12 +131,12 @@ class ProjectType(BaseModel):
         return self.name
 
 
-class ProjectStatus(BaseModel):
-    name = models.CharField(max_length=100, unique=True)
-    is_default = models.BooleanField(default=False)
+# class ProjectStatus(BaseModel):
+#     name = models.CharField(max_length=100, unique=True)
+#     is_default = models.BooleanField(default=False)
 
-    def __str__(self):
-        return self.name
+#     def __str__(self):
+#         return self.name
 
 
 class ProjectAttachment(models.Model):
@@ -154,7 +171,22 @@ class ProjectTask(BaseModel):
     assign_to = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_tasks',null=True,blank=True)
     title = models.CharField(max_length=200, null=True, blank=True)
     description = models.TextField(null=True, blank=True)
-    status = models.ForeignKey('TaskStatus',on_delete=models.PROTECT,related_name='tasks',null=True,blank=True)
+    status = models.ForeignKey(
+    'Status',
+    on_delete=models.PROTECT,
+    related_name='tasks',
+    null=True,
+    blank=True
+)
+
+#     status = models.ForeignKey('TaskStatus',on_delete=models.PROTECT,related_name='tasks',null=True,blank=True)
+#     status_new = models.ForeignKey(
+#     'Status',
+#     on_delete=models.PROTECT,
+#     related_name='new_tasks',
+#     null=True,
+#     blank=True
+# )
     deadline_date = models.DateField(null=True, blank=True)
     completion_date = models.DateField(null=True, blank=True)
     is_deleted = models.BooleanField(default=False)
@@ -164,12 +196,12 @@ class ProjectTask(BaseModel):
     def __str__(self):
         return self.title or f"Task {self.id}"
 
-class TaskStatus(BaseModel):
-    name = models.CharField(max_length=100, unique=True)
-    is_default = models.BooleanField(default=False)
+# class TaskStatus(BaseModel):
+#     name = models.CharField(max_length=100, unique=True)
+#     is_default = models.BooleanField(default=False)
 
-    def __str__(self):
-        return self.name
+#     def __str__(self):
+#         return self.name
 
 
 class TaskComment(BaseModel):
@@ -186,7 +218,17 @@ class ProjectSubTask(BaseModel):
     assign_to = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_sub_tasks',null=True,blank=True)
     title = models.CharField(max_length=200, null=True, blank=True)
     description = models.TextField(null=True, blank=True)
-    status = models.ForeignKey('TaskStatus',on_delete=models.PROTECT,related_name='sub_tasks',null=True,blank=True)
+    status = models.ForeignKey('Status',on_delete=models.PROTECT,related_name='sub_tasks',null=True,blank=True)
+    
+
+#     status = models.ForeignKey('TaskStatus',on_delete=models.PROTECT,related_name='sub_tasks',null=True,blank=True)
+#     status_new = models.ForeignKey(
+#     'Status',
+#     on_delete=models.PROTECT,
+#     related_name='new_sub_tasks',
+#     null=True,
+#     blank=True
+# )
     deadline_date = models.DateField(null=True, blank=True)
     completion_date = models.DateField(null=True, blank=True)
     is_deleted = models.BooleanField(default=False)

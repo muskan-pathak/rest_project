@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import User, Profile, Client, Project,ProjectAttachment,ProjectTask,TaskComment,ProjectType,ProjectStatus,TaskStatus,ProjectMapping,ProjectSubTask
+from .models import User, Profile, Client, Project,ProjectAttachment,ProjectTask,TaskComment,ProjectType,ProjectMapping,ProjectSubTask,Status
 from .utils import generate_unique_username,send_team_leader_project_email
 from django.db import transaction
 
@@ -165,6 +165,42 @@ class UserSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate(self, attrs):
+        request = self.context.get('request')
+        if self.instance and request:
+            user = request.user
+
+            profile_name = (
+                user.profile.name.strip().casefold().replace(" ", "")
+                if user.profile else ""
+            )
+
+            is_admin = profile_name in ['admin', 'superadmin']
+
+            # Restricted fields permission
+            restricted_fields = [
+                'profile',
+                'email',
+                'username',
+                'status'
+            ]
+
+            if not is_admin:
+                for field in restricted_fields:
+                    if field in self.initial_data:
+                        raise serializers.ValidationError({
+                            field: f"You are not allowed to update {field}."
+                        })
+
+            # Password update permission
+            if 'password' in self.initial_data:
+                if not is_admin:
+                    raise serializers.ValidationError({
+                        'password': "You do not have permission to change password."
+                    })
+
+        return attrs
+
     # def validate_profiles(self, value):
     #     value = value.strip()
 
@@ -173,29 +209,29 @@ class UserSerializer(serializers.ModelSerializer):
     #             return option
     #     return value
 
-    def validate(self, attrs):
-        request = self.context.get('request')
-        if self.instance and request:
-            user = request.user
-            is_admin = (
-                user.profile is not None
-                and user.profile.name.strip().casefold()
-                in ['admin', 'super admin']
-            )
-            restricted_fields = [
-                'profile',
-                'email',
-                'username',
-                'status'
-            ]
-            if not is_admin:
-                for field in restricted_fields:
-                    if field in self.initial_data:
-                        raise serializers.ValidationError({
-                            field: f"You are not allowed to update {field}."
-                        })
+    # def validate(self, attrs):
+    #     request = self.context.get('request')
+    #     if self.instance and request:
+    #         user = request.user
+    #         is_admin = (
+    #             user.profile is not None
+    #             and user.profile.name.strip().casefold()
+    #             in ['admin', 'super admin']
+    #         )
+    #         restricted_fields = [
+    #             'profile',
+    #             'email',
+    #             'username',
+    #             'status'
+    #         ]
+    #         if not is_admin:
+    #             for field in restricted_fields:
+    #                 if field in self.initial_data:
+    #                     raise serializers.ValidationError({
+    #                         field: f"You are not allowed to update {field}."
+    #                     })
 
-        return attrs
+    #     return attrs
     def get_profile_details(self, obj):
         if obj.profile is None:
             return None
@@ -279,19 +315,22 @@ class UserSerializer(serializers.ModelSerializer):
             data.pop('modified_by', None)
             data.pop('modified_at', None)
         return data
+
+
+
 class ProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = Profile
         fields = ['id', 'name', 'is_default']
         read_only_fields = ['is_default']
-    SYSTEM_PROFILES = ['Super Admin','Admin','Manager','Team Leader','Developer','Human Resource','Client',]  
+
     def validate_name(self, value):
-    # Check original input type
         raw_name = self.initial_data.get('name')
         if not isinstance(raw_name, str):
             raise serializers.ValidationError(
                 "Profile name must be a string."
             )
+
         value = value.strip()
         if not value:
             raise serializers.ValidationError(
@@ -311,16 +350,48 @@ class ProfileSerializer(serializers.ModelSerializer):
 
         return value
 
-    def create(self, validated_data):
-        name = validated_data['name']
-        validated_data['is_default'] = (
-            name.casefold() in
-            [profile.casefold() for profile in self.SYSTEM_PROFILES]
-        )
-        request = self.context.get('request')
-        if request and request.user.is_authenticated:
-            validated_data['created_by'] = request.user
-        return Profile.objects.create(**validated_data)
+# class ProfileSerializer(serializers.ModelSerializer):
+#     class Meta:
+#         model = Profile
+#         fields = ['id', 'name', 'is_default']
+#         read_only_fields = ['is_default']
+#     SYSTEM_PROFILES = ['Super Admin','Admin','Manager','Team Leader','Developer','Human Resource','Client',]  
+#     def validate_name(self, value):
+#     # Check original input type
+#         raw_name = self.initial_data.get('name')
+#         if not isinstance(raw_name, str):
+#             raise serializers.ValidationError(
+#                 "Profile name must be a string."
+#             )
+#         value = value.strip()
+#         if not value:
+#             raise serializers.ValidationError(
+#                 "Profile name cannot be empty."
+#             )
+#         if not value.replace(" ", "").isalpha():
+#             raise serializers.ValidationError(
+#                 "Profile name must contain only alphabets."
+#             )
+#         queryset = Profile.objects.filter(name__iexact=value)
+#         if self.instance:
+#             queryset = queryset.exclude(pk=self.instance.pk)
+#         if queryset.exists():
+#             raise serializers.ValidationError(
+#                 "A profile with this name already exists."
+#             )
+
+#         return value
+
+#     def create(self, validated_data):
+#         name = validated_data['name']
+#         validated_data['is_default'] = (
+#             name.casefold() in
+#             [profile.casefold() for profile in self.SYSTEM_PROFILES]
+#         )
+#         request = self.context.get('request')
+#         if request and request.user.is_authenticated:
+#             validated_data['created_by'] = request.user
+#         return Profile.objects.create(**validated_data)
 
 
 class ProjectTypeSerializer(serializers.ModelSerializer):
@@ -349,6 +420,70 @@ class ProjectTypeSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         validated_data['is_default'] = False
         return super().create(validated_data)
+
+
+class StatusSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Status
+        fields = ['id', 'name', 'is_default']
+        read_only_fields = ['id', 'is_default']
+
+    def validate_name(self, value):
+        value = value.strip()
+
+        if not value:
+            raise serializers.ValidationError(
+                "Status name cannot be empty."
+            )
+
+        value = value.title()
+
+        queryset = Status.objects.filter(name__iexact=value)
+
+        if self.instance:
+            queryset = queryset.exclude(pk=self.instance.pk)
+
+        if queryset.exists():
+            raise serializers.ValidationError(
+                "A status with this name already exists."
+            )
+
+        return value
+
+
+
+# class StatusSerializer(serializers.ModelSerializer):
+#     class Meta:
+#         model = Status
+#         fields = ['id', 'name', 'is_default']
+#         read_only_fields = ['id', 'is_default']
+
+#     def validate_name(self, value):
+#         value = value.strip()
+
+#         if not value:
+#             raise serializers.ValidationError(
+#                 "Status name cannot be empty."
+#             )
+
+#         value = value.title()
+
+#         queryset = Status.objects.filter(name__iexact=value)
+
+#         if self.instance:
+#             queryset = queryset.exclude(pk=self.instance.pk)
+
+#         if queryset.exists():
+#             raise serializers.ValidationError(
+#                 "A status with this name already exists."
+#             )
+
+#         return value
+
+#     def create(self, validated_data):
+#         validated_data['is_default'] = False
+#         return super().create(validated_data)
+
     # def create(self, validated_data):
     #     name = validated_data['name']
     #     validated_data['is_default'] = (
@@ -357,32 +492,32 @@ class ProjectTypeSerializer(serializers.ModelSerializer):
     #     )
     #     return Profile.objects.create(**validated_data)
 
-class ProjectStatusSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ProjectStatus
-        fields = ['id', 'name', 'is_default']
-        read_only_fields = ['id', 'is_default']
-    def validate_name(self, value):
-        value = value.strip()
-        if not value:
-            raise serializers.ValidationError(
-                "Project status name cannot be empty."
-            )
+# class ProjectStatusSerializer(serializers.ModelSerializer):
+#     class Meta:
+#         model = ProjectStatus
+#         fields = ['id', 'name', 'is_default']
+#         read_only_fields = ['id', 'is_default']
+#     def validate_name(self, value):
+#         value = value.strip()
+#         if not value:
+#             raise serializers.ValidationError(
+#                 "Project status name cannot be empty."
+#             )
 
-        # Standardize name
-        value = value.title().replace('Ai', 'AI')
-        queryset = ProjectStatus.objects.filter(name__iexact=value)
-        if self.instance:
-            queryset = queryset.exclude(pk=self.instance.pk)
-        if queryset.exists():
-            raise serializers.ValidationError(
-                "A project status with this name already exists."
-            )
-        return value
+#         # Standardize name
+#         value = value.title().replace('Ai', 'AI')
+#         queryset = ProjectStatus.objects.filter(name__iexact=value)
+#         if self.instance:
+#             queryset = queryset.exclude(pk=self.instance.pk)
+#         if queryset.exists():
+#             raise serializers.ValidationError(
+#                 "A project status with this name already exists."
+    #         )
+    #     return value
 
-    def create(self, validated_data):
-        validated_data['is_default'] = False
-        return super().create(validated_data)
+    # def create(self, validated_data):
+    #     validated_data['is_default'] = False
+    #     return super().create(validated_data)
 
 # class ProjectTypeSerializer(serializers.ModelSerializer):
 #     class Meta:
@@ -464,32 +599,32 @@ class ProjectStatusSerializer(serializers.ModelSerializer):
 #         validated_data['is_default'] = False
 #         return TaskStatus.objects.create(**validated_data)
 
-class TaskStatusSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = TaskStatus
-        fields = ['id', 'name', 'is_default']
-        read_only_fields = ['id', 'is_default']
+# class TaskStatusSerializer(serializers.ModelSerializer):
+#     class Meta:
+#         model = TaskStatus
+#         fields = ['id', 'name', 'is_default']
+#         read_only_fields = ['id', 'is_default']
 
-    def validate_name(self, value):
-        value = value.strip()
-        if not value:
-            raise serializers.ValidationError(
-                "Task status name cannot be empty."
-            )
-        value = value.title()
-        queryset = TaskStatus.objects.filter(name__iexact=value)
-        if self.instance:
-            queryset = queryset.exclude(pk=self.instance.pk)
-        if queryset.exists():
-            raise serializers.ValidationError(
-                "A task status with this name already exists."
-            )
+#     def validate_name(self, value):
+#         value = value.strip()
+#         if not value:
+#             raise serializers.ValidationError(
+#                 "Task status name cannot be empty."
+#             )
+#         value = value.title()
+#         queryset = TaskStatus.objects.filter(name__iexact=value)
+#         if self.instance:
+#             queryset = queryset.exclude(pk=self.instance.pk)
+#         if queryset.exists():
+#             raise serializers.ValidationError(
+#                 "A task status with this name already exists."
+#             )
 
-        return value
+#         return value
 
-    def create(self, validated_data):
-        validated_data['is_default'] = False
-        return super().create(validated_data)
+#     def create(self, validated_data):
+#         validated_data['is_default'] = False
+#         return super().create(validated_data)
 
 
 class LoginSerializer(serializers.Serializer):
@@ -737,12 +872,19 @@ class ProjectSerializer(serializers.ModelSerializer):
         return validate_name_or_integer_id(
             value, ProjectType, "Project Type"
         )
+
     def validate_project_status(self, value):
         if value is None:
             return None
         return validate_name_or_integer_id(
-            value, ProjectStatus, "Project Status"
+            value, Status, "Project Status"
         )
+    # def validate_project_status(self, value):
+    #     if value is None:
+    #         return None
+    #     return validate_name_or_integer_id(
+    #         value, ProjectStatus, "Project Status"
+    #     )
     
     def validate(self, attrs):
     # Manager field-level permission
@@ -1346,9 +1488,24 @@ class ProjectMappingSerializer(serializers.ModelSerializer):
             for user in instance.developers.select_related('profile').all()
         ]
         # Add only non-empty lists
-        if team_leaders:
+        # if team_leaders:
+        #     data['team_leaders'] = team_leaders
+
+        # if developers:
+        #     data['developers'] = developers
+
+        request = self.context.get('request')
+        profile_name = (
+            request.user.profile.name.strip().casefold().replace(" ", "")
+            if request and request.user.profile
+            else ""
+        )
+
+        # Team Leaders should not see team_leaders in response
+        if team_leaders and profile_name != 'teamleader':
             data['team_leaders'] = team_leaders
 
+        # Developers should be visible to all permitted roles
         if developers:
             data['developers'] = developers
 
@@ -1748,10 +1905,17 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
     def validate_status(self, value):
         if value is None:
             return None
-
         return validate_name_or_integer_id(
-            value, TaskStatus, "Task Status"
+            value, Status, "Task Status"
         )
+
+    # def validate_status(self, value):
+    #     if value is None:
+    #         return None
+
+    #     return validate_name_or_integer_id(
+    #         value, TaskStatus, "Task Status"
+    #     )
 
 
     def validate_assign_to(self, value):
@@ -1925,16 +2089,34 @@ class ProjectTaskSerializer(serializers.ModelSerializer):
 
         # Created By details
         data['created_by'] = self.get_user_details(instance.created_by)
-
-        data['comments'] = [
-            {
-                'id': comment.id,
-                'comment': comment.comment
-            }
-            for comment in instance.comments.filter(
+        # Comments only during GET and if comments exist
+        if request and request.method == 'GET':
+            comments = instance.comments.filter(
                 subtask__isnull=True
             )
-        ]
+
+            if comments.exists():
+                data['comments'] = [
+                    {
+                        'id': comment.id,
+                        'comment': comment.comment
+                    }
+                    for comment in comments
+                ]
+            else:
+                data.pop('comments', None)
+        else:
+            data.pop('comments', None)
+
+        # data['comments'] = [
+        #     {
+        #         'id': comment.id,
+        #         'comment': comment.comment
+        #     }
+        #     for comment in instance.comments.filter(
+        #         subtask__isnull=True
+        #     )
+        # ]
 
         # data['comments'] = TaskCommentSerializer(
         #     instance.comments.filter(subtask__isnull=True),
@@ -2241,7 +2423,7 @@ class ProjectSubTaskSerializer(serializers.ModelSerializer):
 
         return validate_name_or_integer_id(
             value,
-            TaskStatus,
+            Status,
             "Task Status"
         )
 

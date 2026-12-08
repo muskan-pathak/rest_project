@@ -1,7 +1,7 @@
 from django.urls import path
 from .views import (UserListCreateAPI,UserDetailAPI,LoginAPIView,SendOTPAPIView,VerifyOTPAPIView,ForgotPasswordAPIView,ResetPasswordAPIView,
 ClientListCreateAPI, ClientDetailAPI,ProjectListCreateAPI,ProjectDetailAPI,ProfileListCreateView,
-ProfileDetailView,ProfileUsersByIdView,ProfileUsersByNameView,RestoreUserAPI,RestoreClientAPI,RestoreProjectAPI,ProjectTaskListCreateAPI,ProjectTaskDetailAPI,TaskCommentListCreateAPI,TaskCommentDetailAPI,ProjectTypeListCreateView,ProjectTypeDetailView,ProjectStatusListCreateView,ProjectStatusDetailView,TaskStatusListCreateView,TaskStatusDetailView,ProjectMappingListCreateAPI,ProjectMappingDetailAPI,ProjectPercentageAPI,ProjectSubTaskListCreateAPI,ProjectSubTaskDetailAPI,)  
+ProfileDetailView,ProfileUsersByIdView,ProfileUsersByNameView,RestoreUserAPI,RestoreClientAPI,RestoreProjectAPI,ProjectTaskListCreateAPI,ProjectTaskDetailAPI,TaskCommentListCreateAPI,TaskCommentDetailAPI,ProjectTypeListCreateView,ProjectTypeDetailView,ProjectMappingListCreateAPI,ProjectMappingDetailAPI,ProjectPercentageAPI,ProjectSubTaskListCreateAPI,ProjectSubTaskDetailAPI,ProjectSubTaskListCreateAPI,ProjectSubTaskDetailAPI,StatusListCreateView,StatusDetailView,MassDeleteAPI,MassUpdateAPI,)  
 
 urlpatterns = [
     path('users/', UserListCreateAPI.as_view(), name='user-list-create'),
@@ -33,15 +33,19 @@ urlpatterns = [
     path('task-comments/<int:pk>/', TaskCommentDetailAPI.as_view(), name='task-comment-detail'),
     path('project-types/', ProjectTypeListCreateView.as_view(), name='project-type-list-create'),
     path('project-types/<int:pk>/', ProjectTypeDetailView.as_view(), name='project-type-detail'),
-    path('project-statuses/', ProjectStatusListCreateView.as_view(), name='project-status-list-create'),
-    path('project-statuses/<int:pk>/', ProjectStatusDetailView.as_view(), name='project-status-detail'),
-    path('task-statuses/', TaskStatusListCreateView.as_view(), name='task-status-list-create'),
-    path('task-statuses/<int:pk>/', TaskStatusDetailView.as_view(), name='task-status-detail'),
+    # path('project-statuses/', ProjectStatusListCreateView.as_view(), name='project-status-list-create'),
+    # path('project-statuses/<int:pk>/', ProjectStatusDetailView.as_view(), name='project-status-detail'),
+    # path('task-statuses/', TaskStatusListCreateView.as_view(), name='task-status-list-create'),
+    # path('task-statuses/<int:pk>/', TaskStatusDetailView.as_view(), name='task-status-detail'),
     path("project-mapping/",ProjectMappingListCreateAPI.as_view(),name="project-mapping-list-create"),
     path("project-mapping/<int:pk>/",ProjectMappingDetailAPI.as_view(),name="project-mapping-detail"),
     path('projects/<int:project_id>/percentage/',ProjectPercentageAPI.as_view(),name='project-percentage'),
     path('project-subtasks/',ProjectSubTaskListCreateAPI.as_view(),name='project-subtask-list-create'),
     path('project-subtasks/<int:pk>/',ProjectSubTaskDetailAPI.as_view(),name='project-subtask-detail'),
+    path('statuses/', StatusListCreateView.as_view(), name='status-list-create'),
+    path('statuses/<int:pk>/', StatusDetailView.as_view(), name='status-detail'),
+    path('mass-delete/',MassDeleteAPI.as_view(),name='mass-delete'),
+    path('mass-update/',MassUpdateAPI.as_view(),name='mass-update'),
 ]
      
     
