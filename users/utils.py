@@ -72,16 +72,58 @@ def generate_unique_username(email):
         counter += 1
     return username
 
-def can_update_project(user, project):
+
+def can_update_project(user, project, data):
     profile_name = (
-        user.profile.name.strip().casefold()
+        user.profile.name.strip().casefold().replace(" ", "")
         if user.profile else ""
     )
-    if profile_name in ['super admin', 'admin']:
+    allowed_fields = {'project_status','description','attachments'}
+    requested_fields = set(data.keys())
+    # Super Admin can update all fields of all projects
+    if profile_name == 'superadmin':
         return True
+    # Admin
+    if profile_name == 'admin':
+        # Admin can update all fields of non-Super Admin-created projects
+        if not project.created_by or not is_super_admin(project.created_by):
+            return True
+        # Admin can update only selected fields of Super Admin-created projects
+        return requested_fields.issubset(allowed_fields)
+    # Manager can update only their own managed projects
     if profile_name == 'manager':
-        return project.manager_id == user.id
+        if project.manager_id == user.id:
+            return requested_fields.issubset(allowed_fields)
+
     return False
+
+def can_delete_project(user, project):
+    profile_name = (
+        user.profile.name.strip().casefold().replace(" ", "")
+        if user.profile else ""
+    )
+    # Super Admin can delete all projects
+    if profile_name == 'superadmin':
+        return True
+    # Admin cannot delete Super Admin-created projects
+    if profile_name == 'admin':
+        if project.created_by and is_super_admin(project.created_by):
+            return False
+
+        return project.created_by_id == user.id
+    # Other roles cannot delete projects
+    return False
+
+# def can_update_project(user, project):
+#     profile_name = (
+#         user.profile.name.strip().casefold()
+#         if user.profile else ""
+#     )
+#     if profile_name in ['super admin', 'admin']:
+#         return True
+#     if profile_name == 'manager':
+#         return project.manager_id == user.id
+#     return False
 
 def send_team_leader_project_email(mapping_id, manager_id):
     try:
@@ -165,6 +207,71 @@ def exclude_super_admin_created(queryset, field='created_by'):
         ~Q(**{f'{field}__profile__name__iexact': 'Super Admin'})
     )
 
+
+def can_update_task(user, task, data):
+    profile_name = (
+        user.profile.name.strip().casefold().replace(" ", "")
+        if user.profile else ""
+    )
+
+    allowed_fields = {'description', 'status'}
+    requested_fields = set(data.keys())
+
+    # Super Admin: All fields update kar sakta hai
+    if profile_name == 'superadmin':
+        return True
+
+    # Admin
+    if profile_name == 'admin':
+        creator_profile = (
+            task.created_by.profile.name.strip().casefold().replace(" ", "")
+            if task.created_by and task.created_by.profile
+            else ""
+        )
+
+        # Super Admin-created task: only description and status
+        if creator_profile == 'superadmin':
+            return requested_fields.issubset(allowed_fields)
+
+        # Other users-created task: all fields
+        return True
+
+    # Manager
+    if profile_name == 'manager':
+
+        # Manager project ka assigned manager hona chahiye
+        if task.project.manager_id != user.id:
+            return False
+
+        creator_profile = (
+            task.created_by.profile.name.strip().casefold().replace(" ", "")
+            if task.created_by and task.created_by.profile
+            else ""
+        )
+
+        # Manager ya Team Leader-created task: all fields
+        if creator_profile in ['manager', 'teamleader']:
+            return True
+
+        # Super Admin, Admin ya kisi other user-created task:
+        # only description and status
+        return requested_fields.issubset(allowed_fields)
+
+    # Team Leader: only own-created task update kar sakta hai
+    if profile_name == 'teamleader':
+        return task.created_by_id == user.id
+
+    # Developer: assigned task ka only status update kar sakta hai
+    if profile_name == 'developer':
+        return (
+            task.assign_to_id == user.id
+            and requested_fields.issubset({'status'})
+        )
+
+    # Client, HR and other profiles: no permission
+    return False
+
+
 def get_accessible_subtasks(user, queryset):
     profile_name = (
     user.profile.name.strip().casefold().replace(" ", "")
@@ -175,17 +282,20 @@ def get_accessible_subtasks(user, queryset):
     #     user.profile.name.strip().casefold().replace(" ", "")
     #     if user.profile else ""
     # )
-
-    # Super Admin: All SubTasks
-    if profile_name == 'superadmin':
+    # Admin and Super Admin: All SubTasks
+    if profile_name in ['admin', 'superadmin']:
         return queryset
 
-    # Admin: All except Super Admin created SubTasks
-    if profile_name == 'admin':
-        return queryset.exclude(
-            Q(created_by__profile__name__iexact='Super Admin') |
-            Q(created_by__profile__name__iexact='SuperAdmin')
-        )
+    # Super Admin: All SubTasks
+    # if profile_name == 'superadmin':
+    #     return queryset
+
+    # # Admin: All except Super Admin created SubTasks
+    # if profile_name == 'admin':
+    #     return queryset.exclude(
+    #         Q(created_by__profile__name__iexact='Super Admin') |
+    #         Q(created_by__profile__name__iexact='SuperAdmin')
+    #     )
 
     # Manager: Own created + Team Leaders created SubTasks
     if profile_name == 'manager':
@@ -208,6 +318,186 @@ def get_accessible_subtasks(user, queryset):
         )
 
     return queryset.none()
+
+
+# def has_modify_subtask_permission(self, user, subtask, data):
+#     profile_name = self.get_profile_name(user)
+#     allowed_fields = {'description', 'status'}
+#     requested_fields = set(data.keys())
+#     # Super Admin: All fields update
+#     if profile_name == 'superadmin':
+#         return True
+#     # Admin
+#     if profile_name == 'admin':
+#         creator_profile = (
+#             self.get_profile_name(subtask.created_by)
+#             if subtask.created_by else ""
+#         )
+
+#         # Super Admin-created SubTask: No permission
+#         if creator_profile == 'superadmin':
+#             return False
+
+#         # Other-created SubTask: All fields
+#         return True
+
+#     # Manager
+#     if profile_name == 'manager':
+
+#         # Manager must be assigned to the parent Task's Project
+#         if subtask.task.project.manager_id != user.id:
+#             return False
+
+#         # Manager-created SubTask: All fields
+#         if subtask.created_by_id == user.id:
+#             return True
+
+#         # Other-created SubTask: Only description and status
+#         return requested_fields.issubset(allowed_fields)
+
+#     # Team Leader: Own-created SubTask only
+#     if profile_name == 'teamleader':
+#         return subtask.created_by_id == user.id
+
+#     # Developer: Assigned SubTask only, status only
+#     if profile_name == 'developer':
+#         return (
+#             subtask.assign_to_id == user.id
+#             and requested_fields.issubset({'status'})
+#         )
+
+#     # Client, HR and other profiles
+#     return False
+
+
+# def has_delete_subtask_permission(self, user, subtask):
+#     profile_name = self.get_profile_name(user)
+#     # Super Admin: Can delete all SubTasks
+#     if profile_name == 'superadmin':
+#         return True
+#     # Admin: Cannot delete Super Admin-created SubTasks
+#     if profile_name == 'admin':
+#         creator_profile = (
+#             self.get_profile_name(subtask.created_by)
+#             if subtask.created_by else ""
+#         )
+#         return creator_profile != 'superadmin'
+#     # Manager
+#     if profile_name == 'manager':
+#         # Manager can delete own-created SubTasks
+#         if subtask.created_by_id == user.id:
+#             return True
+#         # Manager can delete Team Leader-created SubTasks
+#         # only if assigned as Manager of the parent Project
+#         creator_profile = (
+#             self.get_profile_name(subtask.created_by)
+#             if subtask.created_by else ""
+#         )
+
+#         if (
+#             creator_profile == 'teamleader'
+#             and subtask.task.project.manager_id == user.id
+#         ):
+#             return True
+
+#         return False
+
+#     # Team Leader: Only own-created SubTasks
+#     if profile_name == 'teamleader':
+#         return subtask.created_by_id == user.id
+
+#     # Developer, Client, HR and others cannot delete
+#     return False
+
+
+def get_profile_name(user):
+    profile = getattr(user, 'profile', None)
+
+    return (
+        profile.name.strip().casefold().replace(" ", "")
+        if profile else ""
+    )
+
+def has_modify_subtask_permission(user, subtask, data):
+    profile_name = get_profile_name(user)
+
+    allowed_fields = {'description', 'status'}
+    requested_fields = set(data.keys())
+
+    # Super Admin: All fields
+    if profile_name == 'superadmin':
+        return True
+
+    # Admin
+    if profile_name == 'admin':
+        creator_profile = get_profile_name(subtask.created_by)
+
+        if creator_profile == 'superadmin':
+            return False
+
+        return True
+
+    # Manager
+    if profile_name == 'manager':
+
+        if subtask.task.project.manager_id != user.id:
+            return False
+
+        if subtask.created_by_id == user.id:
+            return True
+
+        return requested_fields.issubset(allowed_fields)
+
+    # Team Leader
+    if profile_name == 'teamleader':
+        return subtask.created_by_id == user.id
+
+    # Developer
+    if profile_name == 'developer':
+        return (
+            subtask.assign_to_id == user.id
+            and requested_fields.issubset({'status'})
+        )
+
+    return False
+
+
+def has_delete_subtask_permission(user, subtask):
+    profile_name = get_profile_name(user)
+
+    # Super Admin
+    if profile_name == 'superadmin':
+        return True
+
+    # Admin
+    if profile_name == 'admin':
+        creator_profile = get_profile_name(subtask.created_by)
+        return creator_profile != 'superadmin'
+
+    # Manager
+    if profile_name == 'manager':
+
+        if subtask.created_by_id == user.id:
+            return True
+
+        creator_profile = get_profile_name(subtask.created_by)
+
+        if (
+            creator_profile == 'teamleader'
+            and subtask.task.project.manager_id == user.id
+        ):
+            return True
+
+        return False
+
+    # Team Leader
+    if profile_name == 'teamleader':
+        return subtask.created_by_id == user.id
+
+    return False
+
+
+
 
 
 

@@ -65,6 +65,87 @@ class User(AbstractUser,BaseModel):
 
     def __str__(self):
         return self.email
+
+
+class UserAddress(BaseModel):
+    ADDRESS_TYPE_CHOICES = [
+        ('Permanent', 'Permanent'),
+        ('Current', 'Current'),
+        ('Other', 'Other'),
+    ]
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='addresses'
+    )
+
+    address_type = models.CharField(
+        max_length=20,
+        choices=ADDRESS_TYPE_CHOICES,
+        default='Other'
+    )
+
+    address_line1 = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True
+    )
+
+    address_line2 = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True
+    )
+
+    city = models.CharField(max_length=100, blank=True, null=True)
+    state = models.CharField(max_length=100, blank=True, null=True)
+    pincode = models.CharField(max_length=10, blank=True, null=True)
+    country = models.CharField(max_length=100, blank=True, null=True)
+
+    is_primary = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user'],
+                condition=models.Q(is_primary=True),
+                name='unique_primary_address_per_user'
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} - {self.address_type}"
+
+
+class Communication(BaseModel):
+    COMMUNICATION_TYPE_CHOICES = [
+        ('Email', 'Email'),
+        ('Phone', 'Phone'),
+    ]
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='communications'
+    )
+    communication_type = models.CharField(
+        max_length=10,
+        choices=COMMUNICATION_TYPE_CHOICES
+    )
+    value = models.CharField(max_length=254)
+    is_primary = models.BooleanField(default=False)
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'communication_type'],
+                condition=models.Q(is_primary=True),
+                name='unique_primary_communication_per_type'
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} - {self.communication_type}: {self.value}"
+
+
     
 class Profile(BaseModel):
     name = models.CharField(max_length=100, unique=True)
