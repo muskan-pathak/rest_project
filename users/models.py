@@ -24,7 +24,6 @@ class Status(BaseModel):
 class User(AbstractUser,BaseModel):
     email = models.EmailField(unique = True, null=True, blank=True)
     user_name = models.CharField(max_length=100,unique= True, null = True, blank = True)
-
     gender_choices = [
         ('Male', 'Male'),
         ('Female', 'Female'),
@@ -51,8 +50,8 @@ class User(AbstractUser,BaseModel):
     image = models.ImageField(upload_to='profile_images/',null=True, blank=True)
     blood_group = models.CharField(max_length=3, choices= Blood_Group_Choices, blank=True,null=True)
     phone = models.CharField(max_length=15, blank=True, null=True)
-    permanent_address = models.TextField(blank=True, null= True)
-    current_address = models.TextField(blank=True,null=True)
+    # permanent_address = models.TextField(blank=True, null= True)
+    # current_address = models.TextField(blank=True,null=True)
     emergency_contact_name = models.CharField(max_length=100, blank=True,null=True)
     emergency_contact_number = models.CharField(max_length=15, blank=True,null=True)
     emergency_contact_relationship = models.CharField(max_length=50, blank=True, null=True)
@@ -66,56 +65,27 @@ class User(AbstractUser,BaseModel):
     def __str__(self):
         return self.email
 
-
 class UserAddress(BaseModel):
-    ADDRESS_TYPE_CHOICES = [
-        ('Permanent', 'Permanent'),
-        ('Current', 'Current'),
-        ('Other', 'Other'),
-    ]
-    user = models.ForeignKey(
-        User,
-        on_delete=models.CASCADE,
-        related_name='addresses'
-    )
-
-    address_type = models.CharField(
-        max_length=20,
-        choices=ADDRESS_TYPE_CHOICES,
-        default='Other'
-    )
-
-    address_line1 = models.CharField(
-        max_length=255,
-        blank=True,
-        null=True
-    )
-
-    address_line2 = models.CharField(
-        max_length=255,
-        blank=True,
-        null=True
-    )
-
-    city = models.CharField(max_length=100, blank=True, null=True)
-    state = models.CharField(max_length=100, blank=True, null=True)
-    pincode = models.CharField(max_length=10, blank=True, null=True)
-    country = models.CharField(max_length=100, blank=True, null=True)
-
+    user = models.ForeignKey(User,on_delete=models.SET_NULL,
+        related_name="addresses",null=True,blank=True )
+    address = models.TextField()
+    city = models.CharField(max_length=100)
+    state = models.CharField(max_length=100)
+    country = models.CharField(max_length=100)
+    zipcode = models.CharField(max_length=20)
     is_primary = models.BooleanField(default=False)
-
     class Meta:
+        ordering = ["id"]
         constraints = [
             models.UniqueConstraint(
-                fields=['user'],
+                fields=["user"],
                 condition=models.Q(is_primary=True),
-                name='unique_primary_address_per_user'
+                name="unique_primary_user_address"
             )
         ]
 
     def __str__(self):
-        return f"{self.user.username} - {self.address_type}"
-
+        return self.address or f"Address.{self.pk}"
 
 class Communication(BaseModel):
     COMMUNICATION_TYPE_CHOICES = [
@@ -124,14 +94,12 @@ class Communication(BaseModel):
     ]
     user = models.ForeignKey(
         User,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,null=True,blank=True,
         related_name='communications'
     )
-    communication_type = models.CharField(
-        max_length=10,
-        choices=COMMUNICATION_TYPE_CHOICES
-    )
-    value = models.CharField(max_length=254)
+    communication_type = models.CharField(max_length=10,choices=COMMUNICATION_TYPE_CHOICES)
+    email = models.EmailField(unique=True,null=True,blank=True)
+    phone = models.CharField(max_length=15, null=True, blank=True)
     is_primary = models.BooleanField(default=False)
     class Meta:
         constraints = [
@@ -231,14 +199,12 @@ class ProjectAttachment(models.Model):
 class ProjectMapping(BaseModel):
     # project = models.ForeignKey(Project,on_delete=models.CASCADE,
     #     null=True,blank=True,related_name='project_mappings')
-    project = models.OneToOneField(
-    Project,
-    on_delete=models.CASCADE,
-    related_name='project_mapping'
-)
-    team_leaders = models.ManyToManyField(User,
-        related_name='mapped_projects',
-        blank=True)
+    project = models.OneToOneField(Project,on_delete=models.CASCADE,related_name='project_mapping')
+    assign_by = models.JSONField(
+        default=dict,
+        blank=True
+    )
+    team_leaders = models.ManyToManyField(User,related_name='mapped_projects',blank=True)
     developers = models.ManyToManyField(User,
     related_name='mapped_developer_projects',blank=True)
      
@@ -250,6 +216,7 @@ class ProjectTask(BaseModel):
     project = models.ForeignKey('Project',on_delete=models.PROTECT,related_name='tasks',null=True,blank=True) 
     # assign_to = models.ManyToManyField(User,related_name='assigned_tasks',blank=True)         
     assign_to = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_tasks',null=True,blank=True)
+    assign_by = models.ForeignKey(User,on_delete=models.SET_NULL,related_name='project_tasks_assigned',null=True,blank=True)
     title = models.CharField(max_length=200, null=True, blank=True)
     description = models.TextField(null=True, blank=True)
     status = models.ForeignKey(
@@ -297,6 +264,8 @@ class TaskComment(BaseModel):
 class ProjectSubTask(BaseModel):
     task = models.ForeignKey('ProjectTask',on_delete=models.PROTECT,related_name='sub_tasks')
     assign_to = models.ForeignKey('User',on_delete=models.PROTECT,related_name='assigned_sub_tasks',null=True,blank=True)
+    assign_by = models.ForeignKey(User, on_delete=models.SET_NULL,related_name='project_subtasks_assigned',
+    null=True,blank=True)
     title = models.CharField(max_length=200, null=True, blank=True)
     description = models.TextField(null=True, blank=True)
     status = models.ForeignKey('Status',on_delete=models.PROTECT,related_name='sub_tasks',null=True,blank=True)

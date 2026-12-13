@@ -102,22 +102,6 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
                 Q(created_by=request.user)
             ).distinct()
 
-        # if is_super_admin(request.user):
-        #     users = User.objects.filter(
-        #         status__iexact=user_status
-        #     )
-        # elif is_admin(request.user):
-        #     users = User.objects.filter(
-        #         status__iexact=user_status
-        #     )
-        #     users = exclude_super_admin_created(users)
-        # else:
-        #     users = User.objects.filter(
-        #         Q(status__iexact=user_status)
-        #     ).filter(
-        #         Q(id=request.user.id) |
-        #         Q(created_by=request.user)
-        #     ).distinct()
         search = request.query_params.get("search", "").strip()
         if search:
             for word in search.split():
@@ -126,9 +110,13 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
                     Q(email__icontains=word) |
                     Q(first_name__icontains=word) |
                     Q(last_name__icontains=word) |
+                    Q(communications__communication_type='Email',
+                    communications__email__icontains=word) |
                     Q(communications__communication_type='Phone',
-                        communications__value__icontains=word
-                    ) |
+                    communications__phone__icontains=word),
+                    # Q(communications__communication_type='Phone',
+                    #     communications__value__icontains=word
+                    # ) |
                     # Q(phone__icontains=word) |
                     Q(profile__name__icontains=word)
                 )
@@ -156,15 +144,11 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
                 users = users.filter(profile__name__iexact=profile)
 
         if phone:
-                users = users.filter(
-                    communications__communication_type='Phone',
-                    communications__value__icontains=phone
-                )
+            users = users.filter(
+                communications__communication_type='Phone',
+                communications__phone__icontains=phone
+            )
 
-        # if phone:
-        #     users = users.filter(phone__icontains=phone)
-
-        # Profile is_default filter
         is_default = request.query_params.get("is_default")
         if is_default is not None:
             is_default = is_default.strip().lower()
@@ -231,16 +215,7 @@ class UserDetailAPI(APIView):
             users = users.filter(id=request.user.id)
 
         return users.first()
-    # def get_user(self, pk, request):
-    #     users = User.objects.filter(pk=pk,status='Active')
-    #     if is_super_admin(request.user):
-    #         pass
-    #     elif is_admin(request.user):
-    #         users = exclude_super_admin_created(users)
-    #     else:
-    #         users = users.filter(id=request.user.id)
-    #     return users.first()
-   
+  
     def check_admin_permission(self, request):
         if (
             request.user.profile is None
@@ -316,7 +291,6 @@ class UserDetailAPI(APIView):
 
         # Primary email deletion only by Admin/Super Admin
         allowed_communications = []
-
         for communication in communication_records:
             if (
                 communication.communication_type == 'Email'
@@ -382,30 +356,26 @@ class UserDetailAPI(APIView):
             # Promote next record if primary is being deleted
             if primary_record:
                 next_primary = remaining_records[0]
-
                 next_primary.is_primary = True
                 next_primary.modified_by = request.user
                 next_primary.save()
 
                 if communication_type == 'Email':
-                    user.email = next_primary.value
+                    user.email = next_primary.email
                     user.modified_by = request.user
-                    user.save(update_fields=[
-                        'email',
-                        'modified_by',
-                        'modified_at'
-                    ])
-
+                    user.save(update_fields=[ 'email','modified_by','modified_at'])
+        
+                elif communication_type == 'Phone':
+                    user.phone = next_primary.phone
+                    user.modified_by = request.user
+                    user.save(update_fields=['phone','modified_by','modified_at'])
+                
             for record in records_to_delete:
                 record.delete()
                 deleted_communications.append(record.id)
 
-        # --------------------------------
         # DELETE ADDRESSES
-        # --------------------------------
-
         address_ids = list(dict.fromkeys(address_ids))
-
         for address_id in address_ids:
             if isinstance(address_id, bool) or not isinstance(address_id, int):
                 errors.append({
@@ -468,7 +438,6 @@ class UserDetailAPI(APIView):
                 ),
                 None
             )
-
             if primary_address:
                 next_primary = remaining_addresses[0]
                 next_primary.is_primary = True
@@ -494,8 +463,6 @@ class UserDetailAPI(APIView):
                 else status.HTTP_200_OK
             )
         )
-
-
     def get(self, request, pk):
         if is_admin_or_super_admin(request.user):
             user = User.objects.filter(
@@ -512,23 +479,10 @@ class UserDetailAPI(APIView):
             )
 
         serializer = UserSerializer(user)
-
         return Response(
             serializer.data,
             status=status.HTTP_200_OK
         )
-
-    
-
-    # def get(self, request, pk):
-    #     user = self.get_user(pk, request)
-    #     if user is None:
-    #         return Response(
-    #             {"error": "User not found"},
-    #             status=status.HTTP_404_NOT_FOUND
-    #         )
-    #     serializer = UserSerializer(user)
-    #     return Response(serializer.data, status=status.HTTP_200_OK)
 
     def put(self, request, pk):
         user = self.get_user(pk, request)
@@ -538,9 +492,7 @@ class UserDetailAPI(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
         is_admin = is_admin_or_super_admin(request.user)
-
         restricted_fields = ['profile', 'email', 'username', 'status']
-
         if not is_admin and any(
             field in request.data for field in restricted_fields
         ):
@@ -550,14 +502,11 @@ class UserDetailAPI(APIView):
             )
 
         serializer = UserSerializer(user, data=request.data,context={'request': request})
-
         if serializer.is_valid():
             serializer.save(modified_by=request.user)
             return Response(serializer.data, status=status.HTTP_200_OK)
-
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-        
+     
     def patch(self, request, pk):
         user = self.get_user(pk, request)
         if user is None:
@@ -605,12 +554,7 @@ class UserDetailAPI(APIView):
 
             user.status = 'Inactive'
             user.modified_by = request.user
-            user.save(update_fields=[
-                'status',
-                'modified_by',
-                'modified_at'
-            ])
-
+            user.save(update_fields=['status','modified_by', 'modified_at' ])
             message = (
                 "Client deleted successfully"
                 if user.profile and user.profile.name == "Client"
@@ -624,7 +568,6 @@ class UserDetailAPI(APIView):
 
         # NORMAL UPDATE
         restricted_fields = ['profile', 'email', 'username', 'status']
-
         if not is_admin_user and any(
             field in request.data for field in restricted_fields
         ):
@@ -632,101 +575,16 @@ class UserDetailAPI(APIView):
                 {"error": "You do not have permission for this."},
                 status=status.HTTP_403_FORBIDDEN
             )
-
-        serializer = UserSerializer(
-            user,
-            data=request.data,
-            partial=True,
-            context={'request': request}
-        )
-
+        serializer = UserSerializer( user,data=request.data,
+            partial=True,context={'request': request})
         if serializer.is_valid():
             serializer.save(modified_by=request.user)
             return Response(
                 serializer.data,
                 status=status.HTTP_200_OK
             )
-
         return Response(
-            serializer.errors,
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-
-            
-  
-
-
-    # def patch(self, request, pk):
-    #     user = self.get_user(pk, request)
-    #     if user is None:
-    #         return Response(
-    #             {"error": "User not found"},
-    #             status=status.HTTP_404_NOT_FOUND
-    #         )
-
-    #     is_admin = is_admin_or_super_admin(request.user)
-    #     if (
-    #         is_admin(request.user)
-    #         and user.created_by
-    #         and is_super_admin(user.created_by)
-    #     ):
-    #     # if not request.data:
-    #     # if request.data.get('action') == 'delete':
-    #     #     if not is_admin:
-    #     #         return Response(
-    #     #             {"error": "You are not allowed to delete your account."},
-    #     #             status=status.HTTP_403_FORBIDDEN
-    #     #         )
-    #         if (
-    #             is_admin(request.user)
-    #             and user.created_by
-    #             and is_super_admin(user.created_by)
-    #         ):
-    #             return Response(
-    #                 {
-    #                     "error": "You cannot delete a Super Admin-created user."
-    #                 },
-    #                 status=status.HTTP_403_FORBIDDEN
-    #             )
-            
-    #         user.status = 'Inactive'
-    #         user.modified_by = request.user
-    #         user.save(update_fields=[
-    #             'status',
-    #             'modified_by',
-    #             'modified_at'
-    #         ])
-    #         message = (
-    #             "Client deleted successfully"
-    #             if user.profile and user.profile.name == "Client"
-    #             else "User deleted successfully"
-    #         )
-    #         return Response(
-    #             {"message": message},
-    #             status=status.HTTP_200_OK
-    #         )
-
-    #     restricted_fields = ['profile', 'email', 'username', 'status']
-    #     if not is_admin and any(
-    #         field in request.data for field in restricted_fields
-    #     ):
-    #         return Response(
-    #             {"error": "You cannot update profile, email, username or status."},
-    #             status=status.HTTP_403_FORBIDDEN
-    #         )
-
-    #     serializer = UserSerializer(user,data=request.data,partial=True,
-    #     context={'request': request})
-    
-    #     if serializer.is_valid():
-    #         serializer.save(modified_by=request.user)
-    #         return Response(serializer.data, status=status.HTTP_200_OK)
-
-    #     return Response(
-    #         serializer.errors,
-    #         status=status.HTTP_400_BAD_REQUEST
-    #     )
+            serializer.errors,status=status.HTTP_400_BAD_REQUEST)      
 
 class LoginAPIView(APIView):
     def post(self, request):
@@ -3589,7 +3447,8 @@ class ProjectTaskListCreateAPI(APIView):
                 'status',
                 'created_by__profile',
                 'modified_by__profile',
-                'assign_to__profile'
+                'assign_to__profile',
+                'assign_by__profile',
             )
             .order_by('-id')
         )
@@ -3693,8 +3552,8 @@ class ProjectTaskListCreateAPI(APIView):
                         status=status.HTTP_403_FORBIDDEN
                     )
             task = serializer.save(
-                created_by=request.user
-            
+                created_by=request.user,
+                # assign_by=request.user
             )
 
             response_serializer = ProjectTaskSerializer(
@@ -4236,6 +4095,7 @@ class ProjectSubTaskListCreateAPI(APIView):
                 'task__project',
                 'status',
                 'assign_to__profile',
+                'assign_by__profile',
                 'created_by__profile',
                 'modified_by__profile'
             )
@@ -4378,6 +4238,7 @@ class ProjectSubTaskDetailAPI(APIView):
             'task__project',
             'status',
             'assign_to__profile',
+            'assign_by__profile',
             'created_by__profile',
             'modified_by__profile'
         )
