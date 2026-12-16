@@ -12,7 +12,7 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
-from .models import User, Client, Project, ProjectAttachment, Profile,ProjectTask,TaskComment,ProjectType,ProjectMapping,ProjectSubTask,Status,Communication,UserAddress
+from .models import User, Profile, Client, Project, ProjectAttachment, ProjectTask, TaskComment, ProjectType, ProjectMapping, ProjectSubTask, Status, ContactInfo, UserAddress
 from .serializers import (UserSerializer,ClientSerializer,LoginSerializer,SendOTPSerializer,VerifyOTPSerializer,
 ForgotPasswordSerializer,ResetPasswordSerializer,ProjectSerializer,ProjectAttachmentSerializer,ProfileSerializer,ProjectTaskSerializer,TaskCommentSerializer,ProjectTypeSerializer,StatusSerializer,ProjectMappingSerializer,ProjectSubTaskSerializer,)
 from .utils import validate_user_otp, send_limited_otp,can_update_project,is_admin_or_super_admin,is_super_admin,is_admin,exclude_super_admin_created,get_accessible_subtasks,can_delete_project,can_update_task,has_modify_subtask_permission,has_delete_subtask_permission
@@ -75,7 +75,6 @@ def get_accessible_tasks(user, queryset):
     return queryset.none()
 
 
-
 class UserListCreateAPI(APIView): # this is for creating users and listing all users
     permission_classes = [IsAuthenticated] # this for allowing any user to acess this view
     def get(self, request):
@@ -89,19 +88,33 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
                 },
                 status=status.HTTP_400_BAD_REQUEST
             )
-        user_status = request.query_params.get('status', 'Active')
-        if is_admin_or_super_admin(request.user):
-            users = User.objects.filter(status__iexact=user_status)
-        # if is_admin_or_super_admin(request.user):
-        #     users = User.objects.filter(status='Active')
-        else:
-            users = User.objects.filter(
-                status__iexact=user_status
-            ).filter(
+        user_status = request.query_params.get('status', 'Active').strip()
+        if user_status.lower() not in ['active', 'inactive']:
+            return Response(
+                {
+                    "error": "Status must be either Active or Inactive."
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        users = User.objects.filter(
+            status__iexact=user_status
+        )
+        # user_status = request.query_params.get('status', 'Active')
+        # users = User.objects.filter(
+        #     # is_active=True,
+        #     status__iexact=user_status
+        # )
+
+        if not is_admin_or_super_admin(request.user):
+            users = users.filter(
                 Q(id=request.user.id) |
                 Q(created_by=request.user)
             ).distinct()
 
+        print("LOGGED IN USER:", request.user.username)
+        print("USER PROFILE:", request.user.profile.name)
+        print("BEFORE SEARCH:", users.count())
         search = request.query_params.get("search", "").strip()
         if search:
             for word in search.split():
@@ -110,16 +123,26 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
                     Q(email__icontains=word) |
                     Q(first_name__icontains=word) |
                     Q(last_name__icontains=word) |
-                    Q(communications__communication_type='Email',
-                    communications__email__icontains=word) |
-                    Q(communications__communication_type='Phone',
-                    communications__phone__icontains=word),
-                    # Q(communications__communication_type='Phone',
-                    #     communications__value__icontains=word
-                    # ) |
-                    # Q(phone__icontains=word) |
+                    Q(contactinfo__contact_type='Email',
+                    contactinfo__email__icontains=word) |
+                    Q(contactinfo__contact_type='Phone',
+                    contactinfo__phone__icontains=word) |
                     Q(profile__name__icontains=word)
                 )
+            print("AFTER SEARCH:", users.count())
+        # if search:
+        #     for word in search.split():
+        #         users = users.filter(
+        #             Q(username__icontains=word) |
+        #             Q(email__icontains=word) |
+        #             Q(first_name__icontains=word) |
+        #             Q(last_name__icontains=word) |
+        #             Q(contactinfo__contact_type='Email',
+        #             contactinfo__email__icontains=word) |
+        #             Q(contactinfo__contact_type='Phone',
+        #             contactinfo__phone__icontains=word),
+        #             Q(profile__name__icontains=word)
+        #         )
         # Individual filters
         first_name = request.query_params.get("first_name", "").strip()
         last_name = request.query_params.get("last_name", "").strip()
@@ -145,10 +168,9 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
 
         if phone:
             users = users.filter(
-                communications__communication_type='Phone',
-                communications__phone__icontains=phone
+                contactinfo__contact_type='Phone',
+                contactinfo__phone__icontains=phone
             )
-
         is_default = request.query_params.get("is_default")
         if is_default is not None:
             is_default = is_default.strip().lower()
@@ -163,7 +185,6 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
                     },
                     status=status.HTTP_400_BAD_REQUEST
                 )
-        
         users = users.distinct()
         # Pagination
         paginator = PageNumberPagination()
@@ -171,7 +192,8 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
 
         serializer = UserSerializer(
             paginated_users,
-            many=True
+            many=True,
+            context={'request': request}
         )
         return paginator.get_paginated_response(serializer.data)
     
@@ -210,10 +232,15 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
 class UserDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
     def get_user(self, pk, request):
-        users = User.objects.filter(pk=pk, status='Active')
+        user_status = request.query_params.get('status', 'Active').strip()
+        if user_status.lower() not in ['active', 'inactive']:
+            return None
+        users = User.objects.filter(
+            pk=pk,
+            status__iexact=user_status
+        )
         if not is_admin_or_super_admin(request.user):
             users = users.filter(id=request.user.id)
-
         return users.first()
   
     def check_admin_permission(self, request):
@@ -234,13 +261,13 @@ class UserDetailAPI(APIView):
     
     @transaction.atomic
     def delete_contact_records(self, request, user):
-        communication_ids = request.data.get('communication_ids', [])
+        contactinfo_ids = request.data.get('contactinfo_ids', [])
         address_ids = request.data.get('address_ids', [])
 
         # IDs must be sent as lists
-        if not isinstance(communication_ids, list):
+        if not isinstance(contactinfo_ids, list):
             return Response(
-                {"error": "communication_ids must be a list."},
+                {"error": "contactinfo_ids must be a list."},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -252,69 +279,72 @@ class UserDetailAPI(APIView):
 
         is_admin_user = is_admin_or_super_admin(request.user)
 
-        deleted_communications = []
+        deleted_contactinfo = []
         deleted_addresses = []
         errors = []
 
-        # DELETE COMMUNICATIONS
-        communication_ids = list(dict.fromkeys(communication_ids))
-        for communication_id in communication_ids:
-            if isinstance(communication_id, bool) or not isinstance(communication_id, int):
+        # DELETE CONTACTINFO
+        contactinfo_ids = list(dict.fromkeys(contactinfo_ids))
+
+        for contactinfo_id in contactinfo_ids:
+            if isinstance(contactinfo_id, bool) or not isinstance(contactinfo_id, int):
                 errors.append({
-                    "id": communication_id,
-                    "error": "Invalid communication ID."
+                    "id": contactinfo_id,
+                    "error": "Invalid contactinfo ID."
                 })
-        valid_communication_ids = [
-            communication_id
-            for communication_id in communication_ids
-            if isinstance(communication_id, int)
-            and not isinstance(communication_id, bool)
+
+        valid_contactinfo_ids = [
+            contactinfo_id
+            for contactinfo_id in contactinfo_ids
+            if isinstance(contactinfo_id, int)
+            and not isinstance(contactinfo_id, bool)
         ]
 
-        communication_records = list(
-            Communication.objects.select_for_update().filter(
+        contactinfo_records = list(
+            ContactInfo.objects.select_for_update().filter(
                 user=user,
-                id__in=valid_communication_ids
+                id__in=valid_contactinfo_ids
             ).order_by('id')
         )
 
-        found_communication_ids = {
-            communication.id for communication in communication_records
+        found_contactinfo_ids = {
+            contactinfo.id for contactinfo in contactinfo_records
         }
 
-        for communication_id in valid_communication_ids:
-            if communication_id not in found_communication_ids:
+        for contactinfo_id in valid_contactinfo_ids:
+            if contactinfo_id not in found_contactinfo_ids:
                 errors.append({
-                    "id": communication_id,
-                    "error": "Communication not found for this user."
+                    "id": contactinfo_id,
+                    "error":f"ContactInfo ID {contactinfo_id} does not exist."
                 })
 
         # Primary email deletion only by Admin/Super Admin
-        allowed_communications = []
-        for communication in communication_records:
+        allowed_contactinfo = []
+
+        for contactinfo in contactinfo_records:
             if (
-                communication.communication_type == 'Email'
-                and communication.is_primary
+                contactinfo.contact_type == 'Email'
+                and contactinfo.is_primary
                 and not is_admin_user
             ):
                 errors.append({
-                    "id": communication.id,
+                    "id": contactinfo.id,
                     "error": "Only Admin and Super Admin can delete primary email."
                 })
             else:
-                allowed_communications.append(communication)
+                allowed_contactinfo.append(contactinfo)
 
-        # Group records by communication type
-        communication_types = set(
-            record.communication_type
-            for record in allowed_communications
+        # Group records by contact type
+        contact_types = set(
+            record.contact_type
+            for record in allowed_contactinfo
         )
 
-        for communication_type in communication_types:
+        for contact_type in contact_types:
 
             records_to_delete = [
-                record for record in allowed_communications
-                if record.communication_type == communication_type
+                record for record in allowed_contactinfo
+                if record.contact_type == contact_type
             ]
 
             ids_to_delete = {
@@ -322,9 +352,9 @@ class UserDetailAPI(APIView):
             }
 
             all_records = list(
-                Communication.objects.select_for_update().filter(
+                ContactInfo.objects.select_for_update().filter(
                     user=user,
-                    communication_type=communication_type
+                    contact_type=contact_type
                 ).order_by('id')
             )
 
@@ -339,7 +369,7 @@ class UserDetailAPI(APIView):
                     errors.append({
                         "id": record.id,
                         "error": (
-                            f"At least one {communication_type} "
+                            f"At least one {contact_type} "
                             "must remain."
                         )
                     })
@@ -352,27 +382,40 @@ class UserDetailAPI(APIView):
                 ),
                 None
             )
-
-            # Promote next record if primary is being deleted
             if primary_record:
+                primary_record.is_primary = False
+                primary_record.save(update_fields=['is_primary'])
+                # Promote next available record
                 next_primary = remaining_records[0]
                 next_primary.is_primary = True
                 next_primary.modified_by = request.user
                 next_primary.save()
-
-                if communication_type == 'Email':
+                if contact_type == 'Email':
                     user.email = next_primary.email
                     user.modified_by = request.user
-                    user.save(update_fields=[ 'email','modified_by','modified_at'])
-        
-                elif communication_type == 'Phone':
+                    user.save(
+                        update_fields=[
+                            'email',
+                            'modified_by',
+                            'modified_at'
+                        ]
+                    )
+
+                elif contact_type == 'Phone':
                     user.phone = next_primary.phone
                     user.modified_by = request.user
-                    user.save(update_fields=['phone','modified_by','modified_at'])
-                
+                    user.save(
+                        update_fields=[
+                            'phone',
+                            'modified_by',
+                            'modified_at'
+                        ]
+                    )
+
             for record in records_to_delete:
+                deleted_contactinfo.append(record.id)
                 record.delete()
-                deleted_communications.append(record.id)
+                
 
         # DELETE ADDRESSES
         address_ids = list(dict.fromkeys(address_ids))
@@ -405,7 +448,7 @@ class UserDetailAPI(APIView):
             if address_id not in found_address_ids:
                 errors.append({
                     "id": address_id,
-                    "error": "Address not found for this user."
+                    "error":f"Address ID {address_id} does not exist."
                 })
 
         ids_to_delete = {
@@ -427,8 +470,10 @@ class UserDetailAPI(APIView):
                     "id": address.id,
                     "error": "At least one address must remain."
                 })
+
             address_records = []
 
+        
         # Promote next address if primary is being deleted
         if address_records:
             primary_address = next(
@@ -438,47 +483,93 @@ class UserDetailAPI(APIView):
                 ),
                 None
             )
+
             if primary_address:
+                # First demote old primary address
+                primary_address.is_primary = False
+                primary_address.modified_by = request.user
+                primary_address.save(
+                    update_fields=[
+                        'is_primary',
+                        'modified_by',
+                        'modified_at'
+                    ]
+                )
+
+                # Then promote next address
                 next_primary = remaining_addresses[0]
                 next_primary.is_primary = True
                 next_primary.modified_by = request.user
                 next_primary.save()
 
+            # Delete selected addresses
             for address in address_records:
-                address.delete()
                 deleted_addresses.append(address.id)
+                address.delete()
+
+
+        # Promote next address if primary is being deleted
+        # if address_records:
+        #     primary_address = next(
+        #         (
+        #             address for address in address_records
+        #             if address.is_primary
+        #         ),
+        #         None
+        #     )
+
+        #     if primary_address:
+        #         next_primary = remaining_addresses[0]
+        #         next_primary.is_primary = True
+        #         next_primary.modified_by = request.user
+        #         next_primary.save()
+
+        #     for address in address_records:
+        #         deleted_addresses.append(address.id)
+        #         address.delete()
+
+        messages = []
+        if deleted_contactinfo:
+            ids = ", ".join(map(str, deleted_contactinfo))
+            messages.append(
+                f"ContactInfo ID {ids} deleted successfully."
+            )
+
+        if deleted_addresses:
+            ids = ", ".join(map(str, deleted_addresses))
+            messages.append(
+                f"Address ID {ids} deleted successfully."
+            )
+
+        if errors and not messages:
+            return Response(
+                {"message": errors[0]["error"]},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         return Response(
-            {
-                "message": "Delete operation completed.",
-                "deleted_communication_ids": deleted_communications,
-                "deleted_address_ids": deleted_addresses,
-                "errors": errors
-            },
-            status=(
-                status.HTTP_200_OK
-                if deleted_communications or deleted_addresses
-                else status.HTTP_400_BAD_REQUEST
-                if errors
-                else status.HTTP_200_OK
-            )
+            {"message": " ".join(messages)},
+            status=status.HTTP_200_OK
         )
+               
     def get(self, request, pk):
-        if is_admin_or_super_admin(request.user):
-            user = User.objects.filter(
-                pk=pk,
-                status='Active'
-            ).first()
-        else:
-            user = self.get_user(pk, request)
-
-        if user is None:
+        user_status = request.query_params.get('status', 'Active').strip()
+        if user_status.lower() not in ['active', 'inactive']:
             return Response(
-                {"error": "User not found"},
+                {"error": "Status must be either Active or Inactive."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        user = self.get_user(pk, request)
+        if not user:
+            return Response(
+                {"error": "User not found."},
                 status=status.HTTP_404_NOT_FOUND
             )
+        serializer = UserSerializer(
+            user,
+            context={'request': request}
+        )
 
-        serializer = UserSerializer(user)
         return Response(
             serializer.data,
             status=status.HTTP_200_OK
@@ -515,57 +606,43 @@ class UserDetailAPI(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
         is_admin_user = is_admin_or_super_admin(request.user)
-
         # DELETE USER
-        if request.data.get('action') == 'delete':
-                # DELETE COMMUNICATIONS AND ADDRESSES
+        action = request.data.get('action')
+        if action == 'delete':
+            # DELETE CONTACTINFO AND ADDRESSES
             if (
-                request.data.get('action') == 'delete'
-                and (
-                    'communication_ids' in request.data
-                    or 'address_ids' in request.data
-                )
+                'contactinfo_ids' in request.data
+                or 'address_ids' in request.data
             ):
                 return self.delete_contact_records(request, user)
 
-            if not is_admin_user:
+            # DELETE USER
+            if not is_admin_or_super_admin(request.user):
                 return Response(
-                    {"error": "You are not allowed to delete this user."},
+                    {"error": "Only Admin and Super Admin can delete users."},
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-            profile_name = (
-                request.user.profile.name.strip().casefold().replace(" ", "")
-                if request.user.profile else ""
-            )
-
-            # Admin cannot delete Super Admin-created users
             if (
-                profile_name == 'admin'
+                is_admin_or_super_admin(request.user)
                 and user.created_by
                 and is_super_admin(user.created_by)
+                and not is_super_admin(request.user)
             ):
                 return Response(
-                    {
-                        "error": "You do not have permission for this."
-                    },
+                    {"error": "Admin cannot delete Super Admin created user."},
                     status=status.HTTP_403_FORBIDDEN
                 )
 
+            # user.is_active = False
             user.status = 'Inactive'
             user.modified_by = request.user
-            user.save(update_fields=['status','modified_by', 'modified_at' ])
-            message = (
-                "Client deleted successfully"
-                if user.profile and user.profile.name == "Client"
-                else "User deleted successfully"
-            )
+            user.save(update_fields=['status','modified_by', 'modified_at'])
 
             return Response(
-                {"message": message},
+                {"message": "User deleted successfully."},
                 status=status.HTTP_200_OK
             )
-
         # NORMAL UPDATE
         restricted_fields = ['profile', 'email', 'username', 'status']
         if not is_admin_user and any(

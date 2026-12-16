@@ -23,7 +23,7 @@ class Status(BaseModel):
 
 class User(AbstractUser,BaseModel):
     email = models.EmailField(unique = True, null=True, blank=True)
-    user_name = models.CharField(max_length=100,unique= True, null = True, blank = True)
+    username = models.CharField(max_length=150,unique= True, null = True, blank = True,default=None)
     gender_choices = [
         ('Male', 'Male'),
         ('Female', 'Female'),
@@ -87,31 +87,78 @@ class UserAddress(BaseModel):
     def __str__(self):
         return self.address or f"Address.{self.pk}"
 
-class Communication(BaseModel):
-    COMMUNICATION_TYPE_CHOICES = [
+
+class ContactInfo(BaseModel):
+    CONTACT_TYPE_CHOICES = [
         ('Email', 'Email'),
         ('Phone', 'Phone'),
     ]
+
     user = models.ForeignKey(
         User,
-        on_delete=models.SET_NULL,null=True,blank=True,
-        related_name='communications'
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='contactinfo'
     )
-    communication_type = models.CharField(max_length=10,choices=COMMUNICATION_TYPE_CHOICES)
-    email = models.EmailField(unique=True,null=True,blank=True)
-    phone = models.CharField(max_length=15, null=True, blank=True)
+
+    contact_type = models.CharField(
+        max_length=10,
+        choices=CONTACT_TYPE_CHOICES
+    )
+
+    email = models.EmailField(
+        unique=True,
+        null=True,
+        blank=True
+    )
+
+    phone = models.CharField(
+        max_length=15,
+        null=True,
+        blank=True
+    )
+
     is_primary = models.BooleanField(default=False)
+
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=['user', 'communication_type'],
+                fields=['user', 'contact_type'],
                 condition=models.Q(is_primary=True),
-                name='unique_primary_communication_per_type'
+                name='unique_primary_contactinfo_per_type'
             )
         ]
 
     def __str__(self):
-        return f"{self.user.username} - {self.communication_type}: {self.value}"
+        value = self.email if self.contact_type == 'Email' else self.phone
+        return f"{self.user.username if self.user else 'No User'} - {value}"
+
+# class Communication(BaseModel):
+#     COMMUNICATION_TYPE_CHOICES = [
+#         ('Email', 'Email'),
+#         ('Phone', 'Phone'),
+#     ]
+#     user = models.ForeignKey(
+#         User,
+#         on_delete=models.SET_NULL,null=True,blank=True,
+#         related_name='communications'
+#     )
+#     communication_type = models.CharField(max_length=10,choices=COMMUNICATION_TYPE_CHOICES)
+#     email = models.EmailField(unique=True,null=True,blank=True)
+#     phone = models.CharField(max_length=15, null=True, blank=True)
+#     is_primary = models.BooleanField(default=False)
+#     class Meta:
+#         constraints = [
+#             models.UniqueConstraint(
+#                 fields=['user', 'communication_type'],
+#                 condition=models.Q(is_primary=True),
+#                 name='unique_primary_communication_per_type'
+#             )
+#         ]
+
+#     def __str__(self):
+#         return f"{self.user.username} - {self.communication_type}: {self.value}"
 
 
     
