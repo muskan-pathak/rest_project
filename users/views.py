@@ -17,6 +17,7 @@ from .serializers import (UserSerializer,ClientSerializer,LoginSerializer,SendOT
 ForgotPasswordSerializer,ResetPasswordSerializer,ProjectSerializer,ProjectAttachmentSerializer,ProfileSerializer,ProjectTaskSerializer,TaskCommentSerializer,ProjectTypeSerializer,StatusSerializer,ProjectMappingSerializer,ProjectSubTaskSerializer,)
 from .utils import validate_user_otp, send_limited_otp,can_update_project,is_admin_or_super_admin,is_super_admin,is_admin,exclude_super_admin_created,get_accessible_subtasks,can_delete_project,can_update_task,has_modify_subtask_permission,has_delete_subtask_permission
 import logging
+import json
 
 def get_accessible_projects(user, queryset):
     profile_name = (
@@ -130,35 +131,17 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
                     Q(profile__name__icontains=word)
                 )
             print("AFTER SEARCH:", users.count())
-        # if search:
-        #     for word in search.split():
-        #         users = users.filter(
-        #             Q(username__icontains=word) |
-        #             Q(email__icontains=word) |
-        #             Q(first_name__icontains=word) |
-        #             Q(last_name__icontains=word) |
-        #             Q(contactinfo__contact_type='Email',
-        #             contactinfo__email__icontains=word) |
-        #             Q(contactinfo__contact_type='Phone',
-        #             contactinfo__phone__icontains=word),
-        #             Q(profile__name__icontains=word)
-        #         )
-        # Individual filters
         first_name = request.query_params.get("first_name", "").strip()
         last_name = request.query_params.get("last_name", "").strip()
         email = request.query_params.get("email", "").strip()
         profile = request.query_params.get("profile", "").strip()
         phone = request.query_params.get("phone", "").strip()
-
         if first_name:
             users = users.filter(first_name__icontains=first_name)
-
         if last_name:
             users = users.filter(last_name__icontains=last_name)
-
         if email:
             users = users.filter(email__icontains=email)
-
         profile = request.query_params.get("profile", "").strip()
         if profile:
             if profile.isdigit():
@@ -489,45 +472,16 @@ class UserDetailAPI(APIView):
                 primary_address.is_primary = False
                 primary_address.modified_by = request.user
                 primary_address.save(
-                    update_fields=[
-                        'is_primary',
-                        'modified_by',
-                        'modified_at'
-                    ]
-                )
-
+                    update_fields=['is_primary','modified_by','modified_at'])
                 # Then promote next address
                 next_primary = remaining_addresses[0]
                 next_primary.is_primary = True
                 next_primary.modified_by = request.user
                 next_primary.save()
-
             # Delete selected addresses
             for address in address_records:
                 deleted_addresses.append(address.id)
                 address.delete()
-
-
-        # Promote next address if primary is being deleted
-        # if address_records:
-        #     primary_address = next(
-        #         (
-        #             address for address in address_records
-        #             if address.is_primary
-        #         ),
-        #         None
-        #     )
-
-        #     if primary_address:
-        #         next_primary = remaining_addresses[0]
-        #         next_primary.is_primary = True
-        #         next_primary.modified_by = request.user
-        #         next_primary.save()
-
-        #     for address in address_records:
-        #         deleted_addresses.append(address.id)
-        #         address.delete()
-
         messages = []
         if deleted_contactinfo:
             ids = ", ".join(map(str, deleted_contactinfo))
@@ -551,6 +505,26 @@ class UserDetailAPI(APIView):
             {"message": " ".join(messages)},
             status=status.HTTP_200_OK
         )
+
+    def delete(self, request, pk):
+        user = self.get_user(pk, request)
+        if not user:
+            return Response(
+                {"error": "User not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        if (
+            'contactinfo_ids' not in request.data
+            and 'address_ids' not in request.data
+        ):
+            return Response(
+                {
+                    "error": "Please provide contactinfo_ids or address_ids."
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        return self.delete_contact_records(request, user)
                
     def get(self, request, pk):
         user_status = request.query_params.get('status', 'Active').strip()
@@ -610,11 +584,11 @@ class UserDetailAPI(APIView):
         action = request.data.get('action')
         if action == 'delete':
             # DELETE CONTACTINFO AND ADDRESSES
-            if (
-                'contactinfo_ids' in request.data
-                or 'address_ids' in request.data
-            ):
-                return self.delete_contact_records(request, user)
+            # if (
+            #     'contactinfo_ids' in request.data
+            #     or 'address_ids' in request.data
+            # ):
+            #     return self.delete_contact_records(request, user)
 
             # DELETE USER
             if not is_admin_or_super_admin(request.user):
@@ -1504,52 +1478,173 @@ class ProjectDetailAPI(APIView):
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
-        )       
-    def delete(self, request, pk, attachment_id=None):
-    # Individual attachment hard delete
-        if attachment_id is not None:
-            if not can_delete_project(request.user, project):
-                return Response(
-                    {'error': 'You do not have permission to delete this attachment.'},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-            project = self.get_project(pk, request)
-            if project is None:
-                return Response(
-                    {'error': 'Project not found.'},
-                    status=status.HTTP_404_NOT_FOUND
-                )
+        ) 
 
-            try:
-                attachment = project.attachments.get(id=attachment_id)
-            except ProjectAttachment.DoesNotExist:
-                return Response(
-                    {'error': 'Attachment not found in this project.'},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            attachment.delete()
-            return Response(
-                {'message': 'Attachment deleted successfully.'},
-                status=status.HTTP_200_OK
-            )
-        # Project soft delete
-        project = self.get_project(pk)
+    @transaction.atomic
+    def delete(self, request, pk):
+        project = self.get_project(pk,request)
         if project is None:
             return Response(
                 {'error': 'Project not found.'},
                 status=status.HTTP_404_NOT_FOUND
             )
+        # Attachment hard delete using attachment IDs
+        if 'attachment_ids_delete' in request.data:
+            raw_ids = request.data.get('attachment_ids_delete')
+            # Handle FormData repeated keys
+            if hasattr(request.data, 'getlist'):
+                values = request.data.getlist('attachment_ids_delete')
+
+                if len(values) > 1:
+                    raw_ids = values
+                elif values:
+                    raw_ids = values[0]
+
+            # Handle JSON string in FormData
+            if isinstance(raw_ids, str):
+                try:
+                    raw_ids = json.loads(raw_ids)
+                except (ValueError, TypeError):
+                    raw_ids = [raw_ids]
+
+            # IDs must be a list
+            if not isinstance(raw_ids, list) or not raw_ids:
+                return Response(
+                    {
+                        'error': {
+                            'attachment_ids_delete':
+                            'Please provide a non-empty list of attachment IDs.'
+                        }
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Validate IDs
+            try:
+                attachment_ids = [int(item) for item in raw_ids]
+            except (ValueError, TypeError):
+                return Response(
+                    {
+                        'error': {
+                            'attachment_ids_delete':
+                            'Attachment IDs must be valid integers.'
+                        }
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if any(item <= 0 for item in attachment_ids):
+                return Response(
+                    {
+                        'error': {
+                            'attachment_ids_delete':
+                            'Attachment IDs must be positive integers.'
+                        }
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Remove duplicate IDs
+            attachment_ids = list(set(attachment_ids))
+
+            # Get attachments belonging to this project only
+            attachments = project.attachments.filter(
+                id__in=attachment_ids
+            )
+
+            found_ids = set(
+                attachments.values_list('id', flat=True)
+            )
+
+            requested_ids = set(attachment_ids)
+
+            if found_ids != requested_ids:
+                return Response(
+                    {
+                        'error': {
+                            'attachment_ids_delete':
+                            'One or more attachment IDs do not belong to this project.'
+                        }
+                    },
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            # Hard delete
+            for attachment in attachments:
+                attachment.delete()
+
+            return Response(
+                {
+                    'message': 'Attachments deleted successfully.',
+                    'deleted_ids': attachment_ids
+                },
+                status=status.HTTP_200_OK
+            )
+
+        # Project soft delete (existing behavior)
         project.is_deleted = True
         project.deleted_at = timezone.now()
         project.modified_by = request.user
+
         project.save(
-            update_fields=['is_deleted','deleted_at','modified_by','modified_at'])
-    
+            update_fields=[
+                'is_deleted',
+                'deleted_at',
+                'modified_by',
+                'modified_at'
+            ]
+        )
+
         return Response(
             {'message': 'Project deleted successfully.'},
             status=status.HTTP_200_OK
-
         )
+  
+    # def delete(self, request, pk, attachment_id=None):
+    # # Individual attachment hard delete
+    #     if attachment_id is not None:
+    #         if not can_delete_project(request.user, project):
+    #             return Response(
+    #                 {'error': 'You do not have permission to delete this attachment.'},
+    #                 status=status.HTTP_403_FORBIDDEN
+    #             )
+    #         project = self.get_project(pk, request)
+    #         if project is None:
+    #             return Response(
+    #                 {'error': 'Project not found.'},
+    #                 status=status.HTTP_404_NOT_FOUND
+    #             )
+
+    #         try:
+    #             attachment = project.attachments.get(id=attachment_id)
+    #         except ProjectAttachment.DoesNotExist:
+    #             return Response(
+    #                 {'error': 'Attachment not found in this project.'},
+    #                 status=status.HTTP_404_NOT_FOUND
+    #             )
+    #         attachment.delete()
+    #         return Response(
+    #             {'message': 'Attachment deleted successfully.'},
+    #             status=status.HTTP_200_OK
+    #         )
+    #     # Project soft delete
+    #     project = self.get_project(pk)
+    #     if project is None:
+    #         return Response(
+    #             {'error': 'Project not found.'},
+    #             status=status.HTTP_404_NOT_FOUND
+    #         )
+    #     project.is_deleted = True
+    #     project.deleted_at = timezone.now()
+    #     project.modified_by = request.user
+    #     project.save(
+    #         update_fields=['is_deleted','deleted_at','modified_by','modified_at'])
+    
+    #     return Response(
+    #         {'message': 'Project deleted successfully.'},
+    #         status=status.HTTP_200_OK
+
+    #     )
 class ProfileListCreateView(generics.ListCreateAPIView):
     queryset = Profile.objects.all().order_by('id')
     serializer_class = ProfileSerializer
@@ -2476,13 +2571,6 @@ class MassUpdateAPI(APIView):
     permission_classes = [IsAuthenticated]
     # Only these fields can be mass updated.
     ALLOWED_FIELDS = {
-        # 'user': [
-        #     'first_name', 'last_name', 'profile', 'date_of_birth',
-        #     'gender', 'nationality', 'image', 'blood_group', 'phone',
-        #     'permanent_address', 'current_address',
-        #     'emergency_contact_name', 'emergency_contact_number',
-        #     'emergency_contact_relationship',
-        # ],
         'user': [
                 'first_name', 'last_name', 'profile', 'date_of_birth',
                 'gender', 'nationality', 'image', 'blood_group',
@@ -2507,7 +2595,6 @@ class MassUpdateAPI(APIView):
             'deadline_date', 'completion_date',
         ],
     }
-
     SERIALIZERS = {
         'user': UserSerializer,
         'client': ClientSerializer,
@@ -2515,14 +2602,12 @@ class MassUpdateAPI(APIView):
         'task': ProjectTaskSerializer,
         'subtask': ProjectSubTaskSerializer,
     }
-
     def get_profile_name(self, user):
         profile = getattr(user, 'profile', None)
         return (
             profile.name.strip().casefold().replace(" ", "")
             if profile else ""
         )
-
     # Get active records
     def get_model_queryset(self, model):
         if model == 'user':
@@ -2535,7 +2620,6 @@ class MassUpdateAPI(APIView):
             return ProjectTask.objects.filter(is_deleted=False)
         if model == 'subtask':
             return ProjectSubTask.objects.filter(is_deleted=False)
-
         return None
 
     # Get all records including inactive/deleted
@@ -2594,8 +2678,9 @@ class MassUpdateAPI(APIView):
             )
             if not accessible_tasks.filter(id=obj.id).exists():
                 return False
-            task_detail = ProjectTaskDetailAPI()
-            return task_detail.has_task_modify_permission(user,obj,data )
+            return can_update_task(user, obj, data)
+            # task_detail = ProjectTaskDetailAPI()
+            # return task_detail.has_task_modify_permission(user,obj)
         
         # SUBTASK
         if model == 'subtask':
@@ -2630,12 +2715,11 @@ class MassUpdateAPI(APIView):
             )
 
         model = model.strip().casefold()
-
         if model not in self.ALLOWED_FIELDS:
             return Response(
                 {
                     'error': 'Invalid model name.',
-                    'allowed_models': list(self.ALLOWED_FIELDS.keys())
+                    # 'allowed_models': list(self.ALLOWED_FIELDS.keys())
                 },
                 status=status.HTTP_400_BAD_REQUEST
             )
@@ -2667,7 +2751,6 @@ class MassUpdateAPI(APIView):
             )
 
         field = field.strip()
-
         if ',' in field:
             return Response(
                 {
@@ -2693,7 +2776,6 @@ class MassUpdateAPI(APIView):
             )
 
         value = request.data.get('value')
-
         # Check missing, inactive and deleted records
         all_queryset = self.get_all_model_queryset(model)
         active_queryset = self.get_model_queryset(model)
@@ -2733,7 +2815,6 @@ class MassUpdateAPI(APIView):
         # For Project, Task and SubTask:
         # Skip deleted records and continue with active records.
         if model in ['project', 'task', 'subtask']:
-
             deleted_ids = inactive_ids
 
         else:
@@ -2758,73 +2839,6 @@ class MassUpdateAPI(APIView):
                 },
                 status=status.HTTP_404_NOT_FOUND
             )
-
-
-        # Check missing, inactive and deleted records
-        # all_queryset = self.get_all_model_queryset(model)
-        # active_queryset = self.get_model_queryset(model)
-
-        # # Get all existing IDs
-        # existing_ids = set(
-        #     all_queryset.filter(id__in=ids).values_list('id', flat=True)
-        # )
-
-        # # IDs which do not exist
-        # missing_ids = [
-        #     pk for pk in ids
-        #     if pk not in existing_ids
-        # ]
-
-        # # Get active IDs
-        # active_ids = set(
-        #     active_queryset.filter(id__in=ids).values_list('id', flat=True)
-        # )
-
-        # # IDs which exist but are inactive/deleted
-        # inactive_ids = [
-        #     pk for pk in ids
-        #     if pk in existing_ids and pk not in active_ids
-        # ]
-
-        # # Prepare separate error details
-        # if missing_ids or inactive_ids:
-
-        #     response_data = {}
-
-        #     if missing_ids:
-
-        #         if len(missing_ids) == 1:
-        #             response_data['error'] = (
-        #                 f'{model.title()} with ID {missing_ids[0]} does not exist.'
-        #             )
-        #         else:
-        #             response_data['error'] = (
-        #                 f'Some {model} IDs do not exist.'
-        #             )
-
-        #         response_data['missing_ids'] = missing_ids
-
-        #     if inactive_ids:
-
-        #         if missing_ids:
-        #             response_data['message'] = (
-        #                 'Some records are also inactive or deleted.'
-        #             )
-        #         else:
-        #             response_data['error'] = (
-        #                 f'Some {model} records are inactive or deleted.'
-        #             )
-
-        #         if model in ['project', 'task', 'subtask']:
-        #             response_data['deleted_ids'] = inactive_ids
-        #         else:
-        #             response_data['inactive_ids'] = inactive_ids
-
-        #     return Response(
-        #         response_data,
-        #         status=status.HTTP_404_NOT_FOUND
-        #     )
-
         # Get only active records
         objects = list(
             active_queryset.filter(id__in=ids)
@@ -2840,29 +2854,12 @@ class MassUpdateAPI(APIView):
         objects = [
             objects_dict[pk] for pk in active_request_ids
         ]
-        # objects = list(
-        #     active_queryset.filter(id__in=ids)
-        # )
-
-        # # Keep records in the same order as request IDs
-        # objects_dict = {
-        #     obj.id: obj for obj in objects
-        # }
-
-        # objects = [
-        #     objects_dict[pk] for pk in ids
-        # ]
-
-        # Prepare update data
         update_data = {
             field: value
         }
-
         # Check permission for ALL records first
         unauthorized_ids = []
-
         for obj in objects:
-
             if not self.has_update_permission(
                 request.user,
                 obj,
