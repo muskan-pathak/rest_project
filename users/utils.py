@@ -6,8 +6,10 @@ from django.core.mail import send_mail
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 import logging
-from .models import User,ProjectMapping
+from .models import User,ProjectMapping,ProjectTask, ProjectSubTask
 from django.db.models import Q
+from django.utils.dateparse import parse_date
+
 def generate_and_send_otp(user, subject, message_prefix):
     otp = f"{secrets.randbelow(900000) + 100000}"
     now = timezone.now()
@@ -207,7 +209,113 @@ def exclude_super_admin_created(queryset, field='created_by'):
         ~Q(**{f'{field}__profile__name__iexact': 'Super Admin'})
     )
 
+def apply_task_filters(request, tasks):
+    params = request.query_params
 
+    # ID filters
+    id_filters = {
+        'id': 'id',
+        'project': 'project_id',
+        'assign_to': 'assign_to_id',
+        'assign_by': 'assign_by_id',
+        'created_by': 'created_by_id',
+    }
+
+    for param, field in id_filters.items():
+        value = params.get(param)
+
+        if value:
+            if not value.isdigit():
+                raise ValueError(
+                    f'{param} must be a valid integer ID.'
+                )
+
+            tasks = tasks.filter(**{field: int(value)})
+
+    # Status filter
+    status_value = params.get('status')
+
+    if status_value:
+        tasks = tasks.filter(
+            status__name__iexact=status_value.strip()
+        )
+
+    # Title filter
+    title = params.get('title')
+
+    if title:
+        tasks = tasks.filter(
+            title__icontains=title.strip()
+        )
+
+    # Description filter
+    description = params.get('description')
+
+    if description:
+        tasks = tasks.filter(
+            description__icontains=description.strip()
+        )
+
+    # Search in title and description
+    search = params.get('search')
+
+    if search:
+        search = search.strip()
+
+        tasks = tasks.filter(
+            Q(title__icontains=search) |
+            Q(description__icontains=search)
+        )
+
+    # Exact date filters
+    exact_date_filters = [
+        'deadline_date',
+        'completion_date',
+    ]
+
+    for field in exact_date_filters:
+        value = params.get(field)
+
+        if value:
+            date_value = parse_date(value)
+
+            if not date_value:
+                raise ValueError(
+                    f'{field} must be in YYYY-MM-DD format.'
+                )
+
+            tasks = tasks.filter(
+                **{field: date_value}
+            )
+
+    # Date range filters
+    date_ranges = {
+        'deadline_from': 'deadline_date__gte',
+        'deadline_to': 'deadline_date__lte',
+        'completion_from': 'completion_date__gte',
+        'completion_to': 'completion_date__lte',
+        'created_from': 'created_at__date__gte',
+        'created_to': 'created_at__date__lte',
+        'updated_from': 'modified_at__date__gte',
+        'updated_to': 'modified_at__date__lte',
+    }
+
+    for param, lookup in date_ranges.items():
+        value = params.get(param)
+
+        if value:
+            date_value = parse_date(value)
+
+            if not date_value:
+                raise ValueError(
+                    f'{param} must be in YYYY-MM-DD format.'
+                )
+
+            tasks = tasks.filter(
+                **{lookup: date_value}
+            )
+
+    return tasks
 def can_update_task(user, task, data):
     profile_name = (
         user.profile.name.strip().casefold().replace(" ", "")
@@ -238,7 +346,6 @@ def can_update_task(user, task, data):
 
     # Manager
     if profile_name == 'manager':
-
         # Manager project ka assigned manager hona chahiye
         if task.project.manager_id != user.id:
             return False
@@ -259,7 +366,15 @@ def can_update_task(user, task, data):
 
     # Team Leader: only own-created task update kar sakta hai
     if profile_name == 'teamleader':
-        return task.created_by_id == user.id
+        is_mapped = ProjectMapping.objects.filter(
+            project=task.project,
+            team_leaders=user
+        ).exists()
+        return (
+            is_mapped
+            and task.created_by_id == user.id
+        )
+        
 
     # Developer: assigned task ka only status update kar sakta hai
     if profile_name == 'developer':
@@ -308,7 +423,8 @@ def get_accessible_subtasks(user, queryset):
     # Team Leader: Only own created SubTasks
     if profile_name == 'teamleader':
         return queryset.filter(
-            created_by=user
+           task__project__project_mapping__team_leaders=user,
+            created_by=user 
         )
 
     # Developer: Assigned SubTasks
@@ -420,7 +536,6 @@ def get_profile_name(user):
 
 def has_modify_subtask_permission(user, subtask, data):
     profile_name = get_profile_name(user)
-
     allowed_fields = {'description', 'status'}
     requested_fields = set(data.keys())
 
@@ -439,7 +554,6 @@ def has_modify_subtask_permission(user, subtask, data):
 
     # Manager
     if profile_name == 'manager':
-
         if subtask.task.project.manager_id != user.id:
             return False
 
@@ -450,7 +564,18 @@ def has_modify_subtask_permission(user, subtask, data):
 
     # Team Leader
     if profile_name == 'teamleader':
-        return subtask.created_by_id == user.id
+        is_mapped = ProjectMapping.objects.filter(
+            project=subtask.task.project,
+            team_leaders=user
+        ).exists()
+
+        return (
+            is_mapped
+            and subtask.created_by_id == user.id
+        )
+
+    # if profile_name == 'teamleader':
+    #     return subtask.created_by_id == user.id
 
     # Developer
     if profile_name == 'developer':
@@ -464,7 +589,6 @@ def has_modify_subtask_permission(user, subtask, data):
 
 def has_delete_subtask_permission(user, subtask):
     profile_name = get_profile_name(user)
-
     # Super Admin
     if profile_name == 'superadmin':
         return True
@@ -492,9 +616,59 @@ def has_delete_subtask_permission(user, subtask):
 
     # Team Leader
     if profile_name == 'teamleader':
-        return subtask.created_by_id == user.id
-
+        is_mapped = ProjectMapping.objects.filter(
+            project=subtask.task.project,
+            team_leaders=user
+        ).exists()
+        return (
+            is_mapped
+            and subtask.created_by_id == user.id
+        )
     return False
+
+    # if profile_name == 'teamleader':
+    #     return subtask.created_by_id == user.id
+
+    # return False
+
+def clear_teamleader_assignments(mapping, teamleader_ids):
+
+    project = mapping.project
+
+    # Clear Task assign_by
+    ProjectTask.objects.filter(
+        project=project,
+        assign_by_id__in=teamleader_ids
+    ).update(assign_by=None)
+
+    # Clear SubTask assign_by
+    ProjectSubTask.objects.filter(
+        task__project=project,
+        assign_by_id__in=teamleader_ids
+    ).update(assign_by=None)
+
+    # Clear Developer assign_by history
+    assign_by = mapping.assign_by or {}
+
+    developers_history = assign_by.get("developers", {})
+
+    for developer_id, assigned_by in developers_history.items():
+
+        if isinstance(assigned_by, dict):
+
+            user_id = assigned_by.get("user_id")
+
+            if user_id is not None and int(user_id) in teamleader_ids:
+                assigned_by["user_id"] = None
+
+        elif assigned_by is not None and int(assigned_by) in teamleader_ids:
+            developers_history[developer_id] = None
+
+    assign_by["developers"] = developers_history
+
+    mapping.assign_by = assign_by
+    mapping.save(update_fields=["assign_by"])
+  
 
 
 

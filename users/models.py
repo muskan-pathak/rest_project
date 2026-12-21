@@ -165,6 +165,8 @@ class ContactInfo(BaseModel):
 class Profile(BaseModel):
     name = models.CharField(max_length=100, unique=True)
     is_default = models.BooleanField(default=False)
+    # Dynamic permissions
+    permissions = models.JSONField(default=list, blank=True)
     class Meta:
         ordering = ['-id']
     def __str__(self):

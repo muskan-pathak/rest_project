@@ -1,8 +1,7 @@
 from django.urls import path
 from .views import (UserListCreateAPI,UserDetailAPI,LoginAPIView,SendOTPAPIView,VerifyOTPAPIView,ForgotPasswordAPIView,ResetPasswordAPIView,
 ClientListCreateAPI, ClientDetailAPI,ProjectListCreateAPI,ProjectDetailAPI,ProfileListCreateView,
-ProfileDetailView,ProfileUsersByIdView,ProfileUsersByNameView,RestoreUserAPI,RestoreClientAPI,RestoreProjectAPI,ProjectTaskListCreateAPI,ProjectTaskDetailAPI,TaskCommentListCreateAPI,TaskCommentDetailAPI,ProjectTypeListCreateView,ProjectTypeDetailView,ProjectMappingListCreateAPI,ProjectMappingDetailAPI,ProjectPercentageAPI,ProjectSubTaskListCreateAPI,ProjectSubTaskDetailAPI,ProjectSubTaskListCreateAPI,ProjectSubTaskDetailAPI,StatusListCreateView,StatusDetailView,MassDeleteAPI,MassUpdateAPI,)  
-
+ProfileDetailView,ProfileUsersByIdView,ProfileUsersByNameView,RestoreUserAPI,RestoreClientAPI,RestoreProjectAPI,ProjectTaskListCreateAPI,ProjectTaskDetailAPI,TaskCommentListCreateAPI,TaskCommentDetailAPI,ProjectTypeListCreateView,ProjectTypeDetailView,ProjectMappingListCreateAPI,ProjectMappingDetailAPI,ProjectPercentageAPI,ProjectSubTaskListCreateAPI,ProjectSubTaskDetailAPI,ProjectSubTaskListCreateAPI,ProjectSubTaskDetailAPI,StatusListCreateView,StatusDetailView,MassDeleteAPI,MassUpdateAPI,RestoreTaskAPI,MetaDataAPI,MePermissionsAPIView)  
 urlpatterns = [
     path('users/', UserListCreateAPI.as_view(), name='user-list-create'),
     path('users/<int:pk>/', UserDetailAPI.as_view(), name='user-detail'),
@@ -46,8 +45,12 @@ urlpatterns = [
     path('statuses/<int:pk>/', StatusDetailView.as_view(), name='status-detail'),
     path('mass-delete/',MassDeleteAPI.as_view(),name='mass-delete'),
     path('mass-update/',MassUpdateAPI.as_view(),name='mass-update'),
-]
-     
+    path('restore-task/',RestoreTaskAPI.as_view(),name='restore-task'),
+    path('restore-task/<str:ids>/',RestoreTaskAPI.as_view(),name='restore-task-by-ids'),
+    path('metadata/',MetaDataAPI.as_view(),name='metadata'),
+    path('auth/me/permissions/',MePermissionsAPIView.as_view(),name='me-permissions'),   
+    ]
+        
     
 
     

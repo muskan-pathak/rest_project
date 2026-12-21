@@ -15,9 +15,11 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .models import User, Profile, Client, Project, ProjectAttachment, ProjectTask, TaskComment, ProjectType, ProjectMapping, ProjectSubTask, Status, ContactInfo, UserAddress
 from .serializers import (UserSerializer,ClientSerializer,LoginSerializer,SendOTPSerializer,VerifyOTPSerializer,
 ForgotPasswordSerializer,ResetPasswordSerializer,ProjectSerializer,ProjectAttachmentSerializer,ProfileSerializer,ProjectTaskSerializer,TaskCommentSerializer,ProjectTypeSerializer,StatusSerializer,ProjectMappingSerializer,ProjectSubTaskSerializer,)
-from .utils import validate_user_otp, send_limited_otp,can_update_project,is_admin_or_super_admin,is_super_admin,is_admin,exclude_super_admin_created,get_accessible_subtasks,can_delete_project,can_update_task,has_modify_subtask_permission,has_delete_subtask_permission
+from .utils import validate_user_otp, send_limited_otp,can_update_project,is_admin_or_super_admin,is_super_admin,is_admin,exclude_super_admin_created,get_accessible_subtasks,can_delete_project,can_update_task,has_modify_subtask_permission,has_delete_subtask_permission,apply_task_filters,clear_teamleader_assignments
 import logging
 import json
+from django.utils.dateparse import parse_date
+from django.db.models import ProtectedError
 
 def get_accessible_projects(user, queryset):
     profile_name = (
@@ -34,11 +36,15 @@ def get_accessible_projects(user, queryset):
         return queryset.filter(client_user=user)
     if profile_name == 'manager': # manager can see project assign to them 
         return queryset.filter(manager=user)
+    # if profile_name == 'teamleader':
+    #     return queryset.filter(
+    #         Q(created_by=user) |
+    #         Q(manager=user) |
+    #         Q(project_mapping__team_leaders=user)
+    #     ).distinct()
     if profile_name == 'teamleader':
         return queryset.filter(
-            Q(created_by=user) |
-            Q(manager=user) |
-            Q(project_mapping__team_leaders=user)
+            project_mapping__team_leaders=user
         ).distinct()
     if profile_name == 'developer':
         return queryset.filter(
@@ -63,11 +69,19 @@ def get_accessible_tasks(user, queryset):
             Q(created_by=user) |
             Q(assign_to=user)
         ).distinct()
+
     if profile_name == 'teamleader':
         return queryset.filter(
+            project__project_mapping__team_leaders=user
+        ).filter(
             Q(created_by=user) |
             Q(assign_to=user)
         ).distinct()
+    # if profile_name == 'teamleader':
+    #     return queryset.filter(
+    #         Q(created_by=user) |
+    #         Q(assign_to=user)
+    #     ).distinct()
     if profile_name == 'developer':
         return queryset.filter(
             assign_to=user
@@ -242,289 +256,289 @@ class UserDetailAPI(APIView):
         return None
 
     
-    @transaction.atomic
-    def delete_contact_records(self, request, user):
-        contactinfo_ids = request.data.get('contactinfo_ids', [])
-        address_ids = request.data.get('address_ids', [])
+    # @transaction.atomic
+    # def delete_contact_records(self, request, user):
+    #     contactinfo_ids = request.data.get('contactinfo_ids', [])
+    #     address_ids = request.data.get('address_ids', [])
 
-        # IDs must be sent as lists
-        if not isinstance(contactinfo_ids, list):
-            return Response(
-                {"error": "contactinfo_ids must be a list."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+    #     # IDs must be sent as lists
+    #     if not isinstance(contactinfo_ids, list):
+    #         return Response(
+    #             {"error": "contactinfo_ids must be a list."},
+    #             status=status.HTTP_400_BAD_REQUEST
+    #         )
 
-        if not isinstance(address_ids, list):
-            return Response(
-                {"error": "address_ids must be a list."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+    #     if not isinstance(address_ids, list):
+    #         return Response(
+    #             {"error": "address_ids must be a list."},
+    #             status=status.HTTP_400_BAD_REQUEST
+    #         )
 
-        is_admin_user = is_admin_or_super_admin(request.user)
+    #     is_admin_user = is_admin_or_super_admin(request.user)
 
-        deleted_contactinfo = []
-        deleted_addresses = []
-        errors = []
+    #     deleted_contactinfo = []
+    #     deleted_addresses = []
+    #     errors = []
 
-        # DELETE CONTACTINFO
-        contactinfo_ids = list(dict.fromkeys(contactinfo_ids))
+    #     # DELETE CONTACTINFO
+    #     contactinfo_ids = list(dict.fromkeys(contactinfo_ids))
 
-        for contactinfo_id in contactinfo_ids:
-            if isinstance(contactinfo_id, bool) or not isinstance(contactinfo_id, int):
-                errors.append({
-                    "id": contactinfo_id,
-                    "error": "Invalid contactinfo ID."
-                })
+    #     for contactinfo_id in contactinfo_ids:
+    #         if isinstance(contactinfo_id, bool) or not isinstance(contactinfo_id, int):
+    #             errors.append({
+    #                 "id": contactinfo_id,
+    #                 "error": "Invalid contactinfo ID."
+    #             })
 
-        valid_contactinfo_ids = [
-            contactinfo_id
-            for contactinfo_id in contactinfo_ids
-            if isinstance(contactinfo_id, int)
-            and not isinstance(contactinfo_id, bool)
-        ]
+    #     valid_contactinfo_ids = [
+    #         contactinfo_id
+    #         for contactinfo_id in contactinfo_ids
+    #         if isinstance(contactinfo_id, int)
+    #         and not isinstance(contactinfo_id, bool)
+    #     ]
 
-        contactinfo_records = list(
-            ContactInfo.objects.select_for_update().filter(
-                user=user,
-                id__in=valid_contactinfo_ids
-            ).order_by('id')
-        )
+    #     contactinfo_records = list(
+    #         ContactInfo.objects.select_for_update().filter(
+    #             user=user,
+    #             id__in=valid_contactinfo_ids
+    #         ).order_by('id')
+    #     )
 
-        found_contactinfo_ids = {
-            contactinfo.id for contactinfo in contactinfo_records
-        }
+    #     found_contactinfo_ids = {
+    #         contactinfo.id for contactinfo in contactinfo_records
+    #     }
 
-        for contactinfo_id in valid_contactinfo_ids:
-            if contactinfo_id not in found_contactinfo_ids:
-                errors.append({
-                    "id": contactinfo_id,
-                    "error":f"ContactInfo ID {contactinfo_id} does not exist."
-                })
+    #     for contactinfo_id in valid_contactinfo_ids:
+    #         if contactinfo_id not in found_contactinfo_ids:
+    #             errors.append({
+    #                 "id": contactinfo_id,
+    #                 "error":f"ContactInfo ID {contactinfo_id} does not exist."
+    #             })
 
-        # Primary email deletion only by Admin/Super Admin
-        allowed_contactinfo = []
+    #     # Primary email deletion only by Admin/Super Admin
+    #     allowed_contactinfo = []
 
-        for contactinfo in contactinfo_records:
-            if (
-                contactinfo.contact_type == 'Email'
-                and contactinfo.is_primary
-                and not is_admin_user
-            ):
-                errors.append({
-                    "id": contactinfo.id,
-                    "error": "Only Admin and Super Admin can delete primary email."
-                })
-            else:
-                allowed_contactinfo.append(contactinfo)
+    #     for contactinfo in contactinfo_records:
+    #         if (
+    #             contactinfo.contact_type == 'Email'
+    #             and contactinfo.is_primary
+    #             and not is_admin_user
+    #         ):
+    #             errors.append({
+    #                 "id": contactinfo.id,
+    #                 "error": "Only Admin and Super Admin can delete primary email."
+    #             })
+    #         else:
+    #             allowed_contactinfo.append(contactinfo)
 
-        # Group records by contact type
-        contact_types = set(
-            record.contact_type
-            for record in allowed_contactinfo
-        )
+    #     # Group records by contact type
+    #     contact_types = set(
+    #         record.contact_type
+    #         for record in allowed_contactinfo
+    #     )
 
-        for contact_type in contact_types:
+    #     for contact_type in contact_types:
 
-            records_to_delete = [
-                record for record in allowed_contactinfo
-                if record.contact_type == contact_type
-            ]
+    #         records_to_delete = [
+    #             record for record in allowed_contactinfo
+    #             if record.contact_type == contact_type
+    #         ]
 
-            ids_to_delete = {
-                record.id for record in records_to_delete
-            }
+    #         ids_to_delete = {
+    #             record.id for record in records_to_delete
+    #         }
 
-            all_records = list(
-                ContactInfo.objects.select_for_update().filter(
-                    user=user,
-                    contact_type=contact_type
-                ).order_by('id')
-            )
+    #         all_records = list(
+    #             ContactInfo.objects.select_for_update().filter(
+    #                 user=user,
+    #                 contact_type=contact_type
+    #             ).order_by('id')
+    #         )
 
-            remaining_records = [
-                record for record in all_records
-                if record.id not in ids_to_delete
-            ]
+    #         remaining_records = [
+    #             record for record in all_records
+    #             if record.id not in ids_to_delete
+    #         ]
 
-            # At least one Email/Phone must remain
-            if not remaining_records:
-                for record in records_to_delete:
-                    errors.append({
-                        "id": record.id,
-                        "error": (
-                            f"At least one {contact_type} "
-                            "must remain."
-                        )
-                    })
-                continue
+    #         # At least one Email/Phone must remain
+    #         if not remaining_records:
+    #             for record in records_to_delete:
+    #                 errors.append({
+    #                     "id": record.id,
+    #                     "error": (
+    #                         f"At least one {contact_type} "
+    #                         "must remain."
+    #                     )
+    #                 })
+    #             continue
 
-            primary_record = next(
-                (
-                    record for record in records_to_delete
-                    if record.is_primary
-                ),
-                None
-            )
-            if primary_record:
-                primary_record.is_primary = False
-                primary_record.save(update_fields=['is_primary'])
-                # Promote next available record
-                next_primary = remaining_records[0]
-                next_primary.is_primary = True
-                next_primary.modified_by = request.user
-                next_primary.save()
-                if contact_type == 'Email':
-                    user.email = next_primary.email
-                    user.modified_by = request.user
-                    user.save(
-                        update_fields=[
-                            'email',
-                            'modified_by',
-                            'modified_at'
-                        ]
-                    )
+    #         primary_record = next(
+    #             (
+    #                 record for record in records_to_delete
+    #                 if record.is_primary
+    #             ),
+    #             None
+    #         )
+    #         if primary_record:
+    #             primary_record.is_primary = False
+    #             primary_record.save(update_fields=['is_primary'])
+    #             # Promote next available record
+    #             next_primary = remaining_records[0]
+    #             next_primary.is_primary = True
+    #             next_primary.modified_by = request.user
+    #             next_primary.save()
+    #             if contact_type == 'Email':
+    #                 user.email = next_primary.email
+    #                 user.modified_by = request.user
+    #                 user.save(
+    #                     update_fields=[
+    #                         'email',
+    #                         'modified_by',
+    #                         'modified_at'
+    #                     ]
+    #                 )
 
-                elif contact_type == 'Phone':
-                    user.phone = next_primary.phone
-                    user.modified_by = request.user
-                    user.save(
-                        update_fields=[
-                            'phone',
-                            'modified_by',
-                            'modified_at'
-                        ]
-                    )
+    #             elif contact_type == 'Phone':
+    #                 user.phone = next_primary.phone
+    #                 user.modified_by = request.user
+    #                 user.save(
+    #                     update_fields=[
+    #                         'phone',
+    #                         'modified_by',
+    #                         'modified_at'
+    #                     ]
+    #                 )
 
-            for record in records_to_delete:
-                deleted_contactinfo.append(record.id)
-                record.delete()
+    #         for record in records_to_delete:
+    #             deleted_contactinfo.append(record.id)
+    #             record.delete()
                 
 
-        # DELETE ADDRESSES
-        address_ids = list(dict.fromkeys(address_ids))
-        for address_id in address_ids:
-            if isinstance(address_id, bool) or not isinstance(address_id, int):
-                errors.append({
-                    "id": address_id,
-                    "error": "Invalid address ID."
-                })
+    #     # DELETE ADDRESSES
+    #     address_ids = list(dict.fromkeys(address_ids))
+    #     for address_id in address_ids:
+    #         if isinstance(address_id, bool) or not isinstance(address_id, int):
+    #             errors.append({
+    #                 "id": address_id,
+    #                 "error": "Invalid address ID."
+    #             })
 
-        valid_address_ids = [
-            address_id
-            for address_id in address_ids
-            if isinstance(address_id, int)
-            and not isinstance(address_id, bool)
-        ]
+    #     valid_address_ids = [
+    #         address_id
+    #         for address_id in address_ids
+    #         if isinstance(address_id, int)
+    #         and not isinstance(address_id, bool)
+    #     ]
 
-        address_records = list(
-            UserAddress.objects.select_for_update().filter(
-                user=user,
-                id__in=valid_address_ids
-            ).order_by('id')
-        )
+    #     address_records = list(
+    #         UserAddress.objects.select_for_update().filter(
+    #             user=user,
+    #             id__in=valid_address_ids
+    #         ).order_by('id')
+    #     )
 
-        found_address_ids = {
-            address.id for address in address_records
-        }
+    #     found_address_ids = {
+    #         address.id for address in address_records
+    #     }
 
-        for address_id in valid_address_ids:
-            if address_id not in found_address_ids:
-                errors.append({
-                    "id": address_id,
-                    "error":f"Address ID {address_id} does not exist."
-                })
+    #     for address_id in valid_address_ids:
+    #         if address_id not in found_address_ids:
+    #             errors.append({
+    #                 "id": address_id,
+    #                 "error":f"Address ID {address_id} does not exist."
+    #             })
 
-        ids_to_delete = {
-            address.id for address in address_records
-        }
+    #     ids_to_delete = {
+    #         address.id for address in address_records
+    #     }
 
-        remaining_addresses = list(
-            UserAddress.objects.select_for_update().filter(
-                user=user
-            ).exclude(
-                id__in=ids_to_delete
-            ).order_by('id')
-        )
+    #     remaining_addresses = list(
+    #         UserAddress.objects.select_for_update().filter(
+    #             user=user
+    #         ).exclude(
+    #             id__in=ids_to_delete
+    #         ).order_by('id')
+    #     )
 
-        # At least one address must remain
-        if address_records and not remaining_addresses:
-            for address in address_records:
-                errors.append({
-                    "id": address.id,
-                    "error": "At least one address must remain."
-                })
+    #     # At least one address must remain
+    #     if address_records and not remaining_addresses:
+    #         for address in address_records:
+    #             errors.append({
+    #                 "id": address.id,
+    #                 "error": "At least one address must remain."
+    #             })
 
-            address_records = []
+    #         address_records = []
 
         
-        # Promote next address if primary is being deleted
-        if address_records:
-            primary_address = next(
-                (
-                    address for address in address_records
-                    if address.is_primary
-                ),
-                None
-            )
+    #     # Promote next address if primary is being deleted
+    #     if address_records:
+    #         primary_address = next(
+    #             (
+    #                 address for address in address_records
+    #                 if address.is_primary
+    #             ),
+    #             None
+    #         )
 
-            if primary_address:
-                # First demote old primary address
-                primary_address.is_primary = False
-                primary_address.modified_by = request.user
-                primary_address.save(
-                    update_fields=['is_primary','modified_by','modified_at'])
-                # Then promote next address
-                next_primary = remaining_addresses[0]
-                next_primary.is_primary = True
-                next_primary.modified_by = request.user
-                next_primary.save()
-            # Delete selected addresses
-            for address in address_records:
-                deleted_addresses.append(address.id)
-                address.delete()
-        messages = []
-        if deleted_contactinfo:
-            ids = ", ".join(map(str, deleted_contactinfo))
-            messages.append(
-                f"ContactInfo ID {ids} deleted successfully."
-            )
+    #         if primary_address:
+    #             # First demote old primary address
+    #             primary_address.is_primary = False
+    #             primary_address.modified_by = request.user
+    #             primary_address.save(
+    #                 update_fields=['is_primary','modified_by','modified_at'])
+    #             # Then promote next address
+    #             next_primary = remaining_addresses[0]
+    #             next_primary.is_primary = True
+    #             next_primary.modified_by = request.user
+    #             next_primary.save()
+    #         # Delete selected addresses
+    #         for address in address_records:
+    #             deleted_addresses.append(address.id)
+    #             address.delete()
+    #     messages = []
+    #     if deleted_contactinfo:
+    #         ids = ", ".join(map(str, deleted_contactinfo))
+    #         messages.append(
+    #             f"ContactInfo ID {ids} deleted successfully."
+    #         )
 
-        if deleted_addresses:
-            ids = ", ".join(map(str, deleted_addresses))
-            messages.append(
-                f"Address ID {ids} deleted successfully."
-            )
+    #     if deleted_addresses:
+    #         ids = ", ".join(map(str, deleted_addresses))
+    #         messages.append(
+    #             f"Address ID {ids} deleted successfully."
+    #         )
 
-        if errors and not messages:
-            return Response(
-                {"message": errors[0]["error"]},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+    #     if errors and not messages:
+    #         return Response(
+    #             {"message": errors[0]["error"]},
+    #             status=status.HTTP_400_BAD_REQUEST
+    #         )
 
-        return Response(
-            {"message": " ".join(messages)},
-            status=status.HTTP_200_OK
-        )
+    #     return Response(
+    #         {"message": " ".join(messages)},
+    #         status=status.HTTP_200_OK
+    #     )
 
-    def delete(self, request, pk):
-        user = self.get_user(pk, request)
-        if not user:
-            return Response(
-                {"error": "User not found."},
-                status=status.HTTP_404_NOT_FOUND
-            )
-        if (
-            'contactinfo_ids' not in request.data
-            and 'address_ids' not in request.data
-        ):
-            return Response(
-                {
-                    "error": "Please provide contactinfo_ids or address_ids."
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
+    # def delete(self, request, pk):
+    #     user = self.get_user(pk, request)
+    #     if not user:
+    #         return Response(
+    #             {"error": "User not found."},
+    #             status=status.HTTP_404_NOT_FOUND
+    #         )
+    #     if (
+    #         'contactinfo_ids' not in request.data
+    #         and 'address_ids' not in request.data
+    #     ):
+    #         return Response(
+    #             {
+    #                 "error": "Please provide contactinfo_ids or address_ids."
+    #             },
+    #             status=status.HTTP_400_BAD_REQUEST
+    #         )
 
-        return self.delete_contact_records(request, user)
+    #     return self.delete_contact_records(request, user)
                
     def get(self, request, pk):
         user_status = request.query_params.get('status', 'Active').strip()
@@ -662,18 +676,23 @@ class LoginAPIView(APIView):
                 {"error": "Your account is inactive"},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
-        authenticated_user = authenticate(
-        request,
-        username=user.username,
-        password=password,)
-
-        if authenticated_user is None:
+        if not user.check_password(password):
             return Response(
                 {"error": "Invalid password"},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
+        # authenticated_user = authenticate(
+        # request,
+        # username=user.username,
+        # password=password,)
 
-        user = authenticated_user
+        # if authenticated_user is None:
+        #     return Response(
+        #         {"error": "Invalid password"},
+        #         status=status.HTTP_401_UNAUTHORIZED,
+        #     )
+
+        # user = authenticated_user
         refresh = RefreshToken.for_user(user)
         return Response(
     {"message": "Login successful",
@@ -839,6 +858,31 @@ class ResetPasswordAPIView(APIView):
             {"message": "Password reset successfully"},
             status=status.HTTP_200_OK,
         )
+
+class MePermissionsAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request):
+        profile = getattr(request.user, 'profile', None)
+        # User has no assigned profile
+        if not profile:
+            return Response(
+                {
+                    "profile": None,
+                    "permissions": []
+                },
+                status=status.HTTP_200_OK
+            )
+        return Response(
+            {
+                "profile": {
+                    "id": profile.id,
+                    "name": profile.name
+                },
+                "permissions": profile.permissions or []
+            },
+            status=status.HTTP_200_OK
+        )
+
 
 
 class ClientListCreateAPI(APIView):
@@ -1680,10 +1724,17 @@ class ProfileListCreateView(generics.ListCreateAPIView):
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
+        profile_name = self.get_profile_name(self.request.user)
         serializer.save(
             created_by=self.request.user,
-            is_default=True
+            is_default=(profile_name == "superadmin")
         )
+
+    # def perform_create(self, serializer):
+    #     serializer.save(
+    #         created_by=self.request.user,
+    #         is_default=True
+    #     )
 
 
 class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -1699,48 +1750,139 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
             if profile else ""
         )
 
-    # Common permission check
+    
     def check_profile_permission(self, request, profile, action):
-
         logged_in_profile = self.get_profile_name(request.user)
-
         # Only Admin and Super Admin
         if logged_in_profile not in ['admin', 'superadmin']:
             return Response(
                 {"message": "You do not have permission for this."},
                 status=status.HTTP_403_FORBIDDEN
             )
-
-        # Default profiles cannot be updated or deleted
+        # Super Admin has full access
+        if logged_in_profile == "superadmin":
+            return None
+        # From here, only Admin rules apply
+        target_profile_name = self.get_profile_name(
+            type('obj', (), {'profile': profile})()
+        )
+        # Admin cannot modify Super Admin profile
+        if target_profile_name == "superadmin":
+            return Response(
+                {"message": "You do not have permission for this."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        # Admin cannot modify default/system profiles
         if profile.is_default:
             message = (
-                "This is default profile. It cannot be updated."
+                "You do not have permission to update default profiles."
                 if action == "update"
-                else "This is default profile. It cannot be deleted."
+                else "You do not have permission to delete default profiles."
             )
-
             return Response(
                 {"message": message},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_403_FORBIDDEN
             )
 
-        # Check profile creator
+        # Admin can modify only profiles created by an Admin
         creator_profile = (
             self.get_profile_name(profile.created_by)
             if profile.created_by else ""
         )
 
-        # Admin cannot update/delete Super Admin-created profiles
-        if (
-            logged_in_profile == "admin"
-            and creator_profile == "superadmin"
-        ):
+        if creator_profile != "admin":
             return Response(
                 {"message": "You do not have permission for this."},
                 status=status.HTTP_403_FORBIDDEN
             )
 
         return None
+
+
+    # def check_profile_permission(self, request, profile, action):
+    #     logged_in_profile = self.get_profile_name(request.user)
+    #     # Only Admin and Super Admin
+    #     if logged_in_profile not in ['admin', 'superadmin']:
+    #         return Response(
+    #             {"message": "You do not have permission for this."},
+    #             status=status.HTTP_403_FORBIDDEN
+    #         )
+    #     # Default profile permissions
+    #     if profile.is_default:
+    #         # Admin cannot update or delete default profiles
+    #         if logged_in_profile == 'admin':
+    #             message = (
+    #                 "You do not have permission to update default profiles."
+    #                 if action == "update"
+    #                 else "You do not have permission to delete default profiles."
+    #             )
+    #             return Response(
+    #                 {"message": message},
+    #                 status=status.HTTP_403_FORBIDDEN
+    #             )
+    #         # SuperAdmin can update and delete default profiles
+    #         return None
+    #     # Check profile creator
+    #     creator_profile = (
+    #         self.get_profile_name(profile.created_by)
+    #         if profile.created_by else ""
+    #     )
+    #     # Admin cannot update/delete SuperAdmin-created profiles
+    #     if (
+    #         logged_in_profile == "admin"
+    #         and creator_profile == "superadmin"
+    #     ):
+    #         return Response(
+    #             {"message": "You do not have permission for this."},
+    #             status=status.HTTP_403_FORBIDDEN
+    #         )
+
+    #     return None
+
+    
+
+    # # Common permission check
+    # def check_profile_permission(self, request, profile, action):
+
+    #     logged_in_profile = self.get_profile_name(request.user)
+
+    #     # Only Admin and Super Admin
+    #     if logged_in_profile not in ['admin', 'superadmin']:
+    #         return Response(
+    #             {"message": "You do not have permission for this."},
+    #             status=status.HTTP_403_FORBIDDEN
+    #         )
+
+    #     # Default profiles cannot be updated or deleted
+    #     if profile.is_default:
+    #         message = (
+    #             "This is default profile. It cannot be updated."
+    #             if action == "update"
+    #             else "This is default profile. It cannot be deleted."
+    #         )
+
+    #         return Response(
+    #             {"message": message},
+    #             status=status.HTTP_400_BAD_REQUEST
+    #         )
+
+    #     # Check profile creator
+    #     creator_profile = (
+    #         self.get_profile_name(profile.created_by)
+    #         if profile.created_by else ""
+    #     )
+
+    #     # Admin cannot update/delete Super Admin-created profiles
+    #     if (
+    #         logged_in_profile == "admin"
+    #         and creator_profile == "superadmin"
+    #     ):
+    #         return Response(
+    #             {"message": "You do not have permission for this."},
+    #             status=status.HTTP_403_FORBIDDEN
+    #         )
+
+    #     return None
 
     # GET single profile
     def retrieve(self, request, *args, **kwargs):
@@ -1891,9 +2033,7 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # Common permission check
     def check_project_type_permission(self, request, project_type, action):
-
         logged_in_profile = self.get_profile_name(request.user)
-
         creator_profile = (
             self.get_profile_name(project_type.created_by)
             if project_type.created_by else ""
@@ -1928,9 +2068,8 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
                 {"message": "You do not have permission for this."},
                 status=status.HTTP_403_FORBIDDEN
             )
-
-        # Default ProjectType cannot be updated or deleted
-        if project_type.is_default:
+        # Default ProjectType cannot be updated or deleted by anyone except Super Admin
+        if project_type.is_default and logged_in_profile != 'superadmin':
             message = (
                 "This is default project type. It cannot be updated."
                 if action == "update"
@@ -1941,6 +2080,19 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
                 {"message": message},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
+        # Default ProjectType cannot be updated or deleted
+        # if project_type.is_default:
+        #     message = (
+        #         "This is default project type. It cannot be updated."
+        #         if action == "update"
+        #         else "This is default project type. It cannot be deleted."
+        #     )
+
+        #     return Response(
+        #         {"message": message},
+        #         status=status.HTTP_400_BAD_REQUEST
+        #     )
 
         # Super Admin can update/delete all non-default records
         if logged_in_profile == "superadmin":
@@ -2004,6 +2156,7 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
         return super().partial_update(request, *args, **kwargs)
 
+    
     # DELETE
     def destroy(self, request, *args, **kwargs):
         project_type = self.get_object()
@@ -2015,12 +2168,37 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
         if response:
             return response
 
+        # Check related projects before delete
+        if Project.objects.filter(project_type=project_type).exists():
+            return Response(
+                {
+                    "message": "This project type is already assigned to a project and cannot be deleted."
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         project_type.delete()
 
         return Response(
             {"message": "Project type deleted successfully."},
             status=status.HTTP_200_OK
         )
+
+    # def destroy(self, request, *args, **kwargs):
+    #     project_type = self.get_object()
+    #     response = self.check_project_type_permission(
+    #         request, project_type, "delete"
+    #     )
+
+    #     if response:
+    #         return response
+
+    #     project_type.delete()
+
+    #     return Response(
+    #         {"message": "Project type deleted successfully."},
+    #         status=status.HTTP_200_OK
+    #     )
 
     def perform_update(self, serializer):
         serializer.save(modified_by=self.request.user)
@@ -2404,8 +2582,8 @@ class ProjectMappingDetailAPI(APIView):
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
         )
-
-    # PATCH: Partial Update / Delete
+    # PATCH: Partial Update / Remove TeamLeader
+    @transaction.atomic
     def patch(self, request, pk):
         profile_name = self.get_profile_name(request.user)
 
@@ -2413,7 +2591,7 @@ class ProjectMappingDetailAPI(APIView):
             "superadmin", "admin", "manager", "teamleader"
         ]:
             return Response(
-                {"error": "You do not have permission to update or delete project mapping."},
+                {"error": "You do not have permission to update project mapping."},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -2425,27 +2603,84 @@ class ProjectMappingDetailAPI(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+        data = request.data.copy()
+
         # TeamLeader can update only developers
         if profile_name == "teamleader":
-            if not request.data or set(request.data.keys()) != {"developers"}:
+            if not data or set(data.keys()) != {"developers"}:
                 return Response(
                     {"error": "TeamLeader can update only the developers field."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-        else:
-            # Empty body means delete mapping
-            if not request.data:
-                mapping.delete()
+        # Remove selected TeamLeaders
+        if "remove_team_leaders" in data:
 
+            if profile_name == "teamleader":
                 return Response(
-                    {"message": "Project mapping deleted successfully."},
-                    status=status.HTTP_200_OK
+                    {"error": "TeamLeader cannot remove TeamLeaders."},
+                    status=status.HTTP_403_FORBIDDEN
                 )
 
+            remove_ids = data.pop("remove_team_leaders")
+
+            if not isinstance(remove_ids, list):
+                return Response(
+                    {"error": "remove_team_leaders must be a list of IDs."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if not all(type(user_id) is int for user_id in remove_ids):
+                return Response(
+                    {"error": "TeamLeader IDs must be integers."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            current_ids = set(
+                mapping.team_leaders.values_list("id", flat=True)
+            )
+
+            invalid_ids = set(remove_ids) - current_ids
+
+            if invalid_ids:
+                return Response(
+                    {
+                        "error": "Some TeamLeader IDs are not assigned to this project.",
+                        "invalid_ids": list(invalid_ids)
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if remove_ids:
+                clear_teamleader_assignments(
+                    mapping,
+                    remove_ids
+                )
+
+                mapping.team_leaders.remove(*remove_ids)
+
+                mapping.modified_by = request.user
+                mapping.save(update_fields=["modified_by"])
+
+        # If only TeamLeader removal was requested
+        if not data:
+            response_serializer = ProjectMappingSerializer(
+                mapping,
+                context={"request": request}
+            )
+
+            return Response(
+                {
+                    "message": "TeamLeader removed successfully.",
+                    "data": response_serializer.data
+                },
+                status=status.HTTP_200_OK
+            )
+
+        # Handle remaining PATCH fields
         serializer = ProjectMappingSerializer(
             mapping,
-            data=request.data,
+            data=data,
             partial=True,
             context={"request": request}
         )
@@ -2472,6 +2707,158 @@ class ProjectMappingDetailAPI(APIView):
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
         )
+
+     # PATCH: Partial Update
+    # @transaction.atomic
+    # def patch(self, request, pk):
+    #     profile_name = self.get_profile_name(request.user)
+
+    #     if profile_name not in [
+    #         "superadmin", "admin", "manager", "teamleader"
+    #     ]:
+    #         return Response(
+    #             {"error": "You do not have permission to update project mapping."},
+    #             status=status.HTTP_403_FORBIDDEN
+    #         )
+
+    #     mapping = self.get_object(request, pk)
+
+    #     if mapping is None:
+    #         return Response(
+    #             {"error": "Mapping not found or you do not have permission."},
+    #             status=status.HTTP_404_NOT_FOUND
+    #         )
+
+    #     # TeamLeader can update only developers
+    #     if profile_name == "teamleader":
+    #         if not request.data or set(request.data.keys()) != {"developers"}:
+    #             return Response(
+    #                 {"error": "TeamLeader can update only the developers field."},
+    #                 status=status.HTTP_400_BAD_REQUEST
+    #             )
+
+    #     serializer = ProjectMappingSerializer(
+    #         mapping,
+    #         data=request.data,
+    #         partial=True,
+    #         context={"request": request}
+    #     )
+
+    #     if serializer.is_valid():
+
+    #         removed_teamleader_ids = []
+
+    #         if "team_leaders" in serializer.validated_data:
+    #             old_teamleader_ids = set(
+    #                 mapping.team_leaders.values_list("id", flat=True)
+    #             )
+
+    #             new_teamleader_ids = {
+    #                 teamleader.id
+    #                 for teamleader in serializer.validated_data["team_leaders"]
+    #             }
+
+    #             removed_teamleader_ids = list(
+    #                 old_teamleader_ids - new_teamleader_ids
+    #             )
+
+    #         updated_mapping = serializer.save(
+    #             modified_by=request.user
+    #         )
+
+    #         if removed_teamleader_ids:
+    #             clear_teamleader_assignments(
+    #                 updated_mapping,
+    #                 removed_teamleader_ids
+    #             )
+
+    #         response_serializer = ProjectMappingSerializer(
+    #             updated_mapping,
+    #             context={"request": request}
+    #         )
+
+    #         return Response(
+    #             {
+    #                 "message": "Project mapping updated successfully.",
+    #                 "data": response_serializer.data
+    #             },
+    #             status=status.HTTP_200_OK
+    #         )
+
+    #     return Response(
+    #         serializer.errors,
+    #         status=status.HTTP_400_BAD_REQUEST
+    #     )
+
+    
+
+    # PATCH: Partial Update / Delete
+    # def patch(self, request, pk):
+    #     profile_name = self.get_profile_name(request.user)
+
+    #     if profile_name not in [
+    #         "superadmin", "admin", "manager", "teamleader"
+    #     ]:
+    #         return Response(
+    #             {"error": "You do not have permission to update or delete project mapping."},
+    #             status=status.HTTP_403_FORBIDDEN
+    #         )
+
+    #     mapping = self.get_object(request, pk)
+
+    #     if mapping is None:
+    #         return Response(
+    #             {"error": "Mapping not found or you do not have permission."},
+    #             status=status.HTTP_404_NOT_FOUND
+    #         )
+
+    #     # TeamLeader can update only developers
+    #     if profile_name == "teamleader":
+    #         if not request.data or set(request.data.keys()) != {"developers"}:
+    #             return Response(
+    #                 {"error": "TeamLeader can update only the developers field."},
+    #                 status=status.HTTP_400_BAD_REQUEST
+    #             )
+
+    #     else:
+    #         # Empty body means delete mapping
+    #         if not request.data:
+    #             mapping.delete()
+
+    #             return Response(
+    #                 {"message": "Project mapping deleted successfully."},
+    #                 status=status.HTTP_200_OK
+    #             )
+
+    #     serializer = ProjectMappingSerializer(
+    #         mapping,
+    #         data=request.data,
+    #         partial=True,
+    #         context={"request": request}
+    #     )
+
+    #     if serializer.is_valid():
+    #         updated_mapping = serializer.save(
+    #             modified_by=request.user
+    #         )
+
+    #         response_serializer = ProjectMappingSerializer(
+    #             updated_mapping,
+    #             context={"request": request}
+    #         )
+
+    #         return Response(
+    #             {
+    #                 "message": "Project mapping updated successfully.",
+    #                 "data": response_serializer.data
+    #             },
+    #             status=status.HTTP_200_OK
+    #         )
+
+    #     return Response(
+    #         serializer.errors,
+    #         status=status.HTTP_400_BAD_REQUEST
+    #     )
 
 class ProfileUsersByIdView(APIView):
     permission_classes = [AllowAny]
@@ -3561,11 +3948,17 @@ class ProjectTaskListCreateAPI(APIView):
                 {'error': 'is_deleted must be true or false.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-
         tasks = get_accessible_tasks(
             request.user,
             tasks
         )
+        try:
+            tasks = apply_task_filters(request, tasks)
+        except ValueError as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         # tasks = self.get_queryset()
 
         # tasks = get_accessible_tasks(
@@ -3643,35 +4036,6 @@ class ProjectTaskListCreateAPI(APIView):
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
-        )
-
-class ProjectPercentageAPI(APIView):
-    permission_classes = [IsAuthenticated]
-    def get(self, request, project_id):
-        project = get_object_or_404(
-            Project,
-            id=project_id,
-            is_deleted=False
-        )
-        completed_tasks = ProjectTask.objects.filter(
-            project=project,
-            status__name='Completed',
-            is_deleted=False
-        ).count()
-        total_tasks = ProjectTask.objects.filter(
-            project=project,
-            is_deleted=False
-        ).count()
-        percentage = round(
-            (completed_tasks / total_tasks) * 100, 2
-        ) if total_tasks else 0
-        return Response(
-            {
-                'total_tasks': total_tasks,
-                'completed_tasks': completed_tasks,
-                'completion_percentage': percentage
-            },
-            status=status.HTTP_200_OK
         )
 
 class ProjectTaskDetailAPI(APIView):
@@ -3847,6 +4211,299 @@ class ProjectTaskDetailAPI(APIView):
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
         )
+
+
+class RestoreTaskAPI(APIView):
+    permission_classes = [IsAuthenticated]
+    def patch(self, request, ids=None):
+        # Only Admin and Super Admin can restore tasks
+        if not is_admin_or_super_admin(request.user):
+            return Response(
+                {"error": "You do not have permission to restore tasks."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        # Get IDs from URL or request body
+        if ids is not None:
+            ids = ids.split(',')
+        else:
+            ids = request.data.get('ids', [])
+        # Validate IDs
+        if not isinstance(ids, list):
+            return Response(
+                {"error": "Please provide IDs as a list."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if not ids:
+            return Response(
+                {"error": "Please provide at least one task ID."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        try:
+            ids = list(dict.fromkeys(int(task_id) for task_id in ids))
+        except (ValueError, TypeError):
+            return Response(
+                {"error": "All IDs must be valid integers."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        # Find deleted tasks
+        deleted_tasks = ProjectTask.objects.filter(
+            id__in=ids,
+            is_deleted=True
+        )
+        restored_ids = list(
+            deleted_tasks.values_list('id', flat=True)
+        )
+        # Restore deleted tasks
+        deleted_tasks.update(is_deleted=False)
+
+        # Find already active tasks
+        active_ids = list(
+            ProjectTask.objects.filter(
+                id__in=ids,
+                is_deleted=False
+            ).values_list('id', flat=True)
+        )
+
+        skipped_ids = [
+            task_id for task_id in ids
+            if task_id in active_ids and task_id not in restored_ids
+        ]
+
+        # Find IDs that do not exist
+        existing_ids = set(
+            ProjectTask.objects.filter(id__in=ids)
+            .values_list('id', flat=True)
+        )
+
+        not_found_ids = [
+            task_id for task_id in ids
+            if task_id not in existing_ids
+        ]
+
+        # Prepare response message
+        if restored_ids:
+            message = f"{len(restored_ids)} task(s) restored successfully."
+        elif skipped_ids and not not_found_ids:
+            message = "All provided tasks are already active."
+        else:
+            message = "No deleted tasks found to restore."
+
+        response_data = {
+            "message": message,
+            "restored_ids": restored_ids,
+            "skipped_ids": skipped_ids
+        }
+
+        if not_found_ids:
+            response_data["not_found_ids"] = not_found_ids
+
+        return Response(
+            response_data,
+            status=status.HTTP_200_OK
+        )
+
+class ProjectPercentageAPI(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request, project_id):
+        project = get_object_or_404(
+            Project,
+            id=project_id,
+            is_deleted=False
+        )
+        completed_tasks = ProjectTask.objects.filter(
+            project=project,
+            status__name='Completed',
+            is_deleted=False
+        ).count()
+        total_tasks = ProjectTask.objects.filter(
+            project=project,
+            is_deleted=False
+        ).count()
+        percentage = round(
+            (completed_tasks / total_tasks) * 100, 2
+        ) if total_tasks else 0
+        return Response(
+            {
+                'total_tasks': total_tasks,
+                'completed_tasks': completed_tasks,
+                'completion_percentage': percentage
+            },
+            status=status.HTTP_200_OK
+        )
+
+# class ProjectTaskDetailAPI(APIView):
+#     permission_classes = [IsAuthenticated]
+#     def has_task_delete_permission(self, user, task):
+#         profile_name = (
+#             user.profile.name.strip().casefold().replace(" ", "")
+#             if user.profile else ""
+#         )
+#         # Super Admin can delete all tasks
+#         if profile_name == 'superadmin':
+#             return True
+#         # Admin cannot delete tasks created by Super Admin
+#         if profile_name == 'admin':
+#             creator_profile = (
+#                 task.created_by.profile.name.strip().casefold().replace(" ", "")
+#                 if task.created_by and task.created_by.profile
+#                 else ""
+#             )
+#             return creator_profile != 'superadmin'
+
+#         # Manager can delete only their created tasks
+#         # in their managed project
+#         if profile_name == 'manager':
+#             return (
+#                 task.created_by_id == user.id
+#                 and task.project
+#                 and task.project.manager_id == user.id
+#             )
+
+#         # Team Leader can delete only their created tasks
+#         # in projects mapped to them
+#         if profile_name == 'teamleader':
+#             is_creator = task.created_by_id == user.id
+
+#             is_mapped = ProjectMapping.objects.filter(
+#                 project=task.project,
+#                 team_leaders=user
+#             ).exists()
+#             return is_creator and is_mapped
+#         return False
+#     def get_task(self, pk, request):
+#         try:
+#             tasks = ProjectTask.objects.filter(
+#                 is_deleted=False
+#             ).select_related(
+#                 'project',
+#                 'project__project_type',
+#                 'project__project_status',
+#                 'status',
+#                 'created_by__profile',
+#                 'modified_by__profile'
+#             ).select_related(
+#              'assign_to__profile'
+#             )
+
+#             tasks = get_accessible_tasks(request.user, tasks)
+
+#             return tasks.get(pk=pk)
+
+#         except ProjectTask.DoesNotExist:
+#             return None
+   
+#     def get(self, request, pk):
+#         task = self.get_task(pk,request)
+#         if task is None:
+#             return Response(
+#                 {'error': 'Task not found.'},
+#                 status=status.HTTP_404_NOT_FOUND
+#             )
+
+#         serializer = ProjectTaskSerializer(
+#             task,
+#             context={'request': request}
+#         )
+#         return Response(
+#             serializer.data,
+#             status=status.HTTP_200_OK
+#         )
+#     # PUT - Complete update
+#     def put(self, request, pk):
+#         task = self.get_task(pk,request)
+#         if task is None:
+#             return Response(
+#                 {'error': 'Task not found.'},
+#                 status=status.HTTP_404_NOT_FOUND
+#             )
+
+#         # if not self.has_task_modify_permission(request.user, task):
+#         if not can_update_task(request.user, task, request.data):
+#             return Response(
+#                 {'error': 'You do not have permission to update this task.'},
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+#         serializer = ProjectTaskSerializer(
+#             task,
+#             data=request.data,
+#             context={'request': request}
+#         )
+#         if serializer.is_valid():
+
+#             task = serializer.save(
+#                 modified_by=request.user
+#             )
+
+#             response_serializer = ProjectTaskSerializer(
+#                 task,
+#                 context={'request': request}
+#             )
+
+#             return Response(
+#                 response_serializer.data,
+#                 status=status.HTTP_200_OK
+#             )
+
+#         return Response(
+#             serializer.errors,
+#             status=status.HTTP_400_BAD_REQUEST
+#         )
+
+#     def patch(self, request, pk):
+#         try:
+#             task = ProjectTask.objects.get(
+#                 pk=pk,
+#                 is_deleted=False
+#             )
+#         except ProjectTask.DoesNotExist:
+#             return Response(
+#                 {'error': 'Task not found.'},
+#                 status=status.HTTP_404_NOT_FOUND
+#             )
+     
+#         # if not request.data:
+#         if request.data.get('action') == 'delete':
+#             if not self.has_task_delete_permission(request.user, task):
+#                 return Response(
+#                     {'error': 'You do not have permission to delete this task.'},
+#                     status=status.HTTP_403_FORBIDDEN
+#                 )
+#             task.is_deleted = True
+#             task.modified_by = request.user
+#             task.save(
+#                 update_fields=['is_deleted', 'modified_by', 'modified_at']
+#             )
+#             return Response(
+#                 {'message': 'Task deleted successfully.'},
+#                 status=status.HTTP_200_OK
+#             )
+#         # PATCH with content - Normal Partial Update
+#         # if not self.has_task_modify_permission(request.user, task):
+#         if not can_update_task(request.user, task, request.data):
+#             return Response(
+#                 {'error': "You don't have permission to update this task."},
+#                 status=status.HTTP_403_FORBIDDEN
+#             )
+#         serializer = ProjectTaskSerializer(
+#             task,
+#             data=request.data,
+#             partial=True,
+#             context={'request': request}
+#         )
+#         if serializer.is_valid():
+#             task = serializer.save(modified_by=request.user)
+#             response_serializer = ProjectTaskSerializer(
+#                 task,
+#                 context={'request': request}
+#             )
+#             return Response(
+#                 response_serializer.data,
+#                 status=status.HTTP_200_OK
+#             )
+#         return Response(
+#             serializer.errors,
+#             status=status.HTTP_400_BAD_REQUEST
+#         )
 
 def can_access_task_comments(user, task=None, subtask=None):
     profile_name = (
@@ -4151,7 +4808,6 @@ class TaskCommentDetailAPI(APIView):
 
 class ProjectSubTaskListCreateAPI(APIView):
     permission_classes = [IsAuthenticated]
-
     def get_profile_name(self, user):
         profile = getattr(user, 'profile', None)
 
@@ -4269,6 +4925,20 @@ class ProjectSubTaskListCreateAPI(APIView):
                 {"error": "SubTask cannot be created for a task without a project."},
                 status=status.HTTP_400_BAD_REQUEST
             )
+        # Team Leader can create SubTask only in currently mapped projects
+        if profile_name == 'teamleader':
+            is_mapped = ProjectMapping.objects.filter(
+                project=task.project,
+                team_leaders=request.user
+            ).exists()
+
+            if not is_mapped:
+                return Response(
+                    {
+                        "error": "You can create SubTasks only in projects mapped to you."
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
         serializer = ProjectSubTaskSerializer(
             data=request.data,
             context={'request': request}
@@ -4752,6 +5422,58 @@ class StatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def perform_update(self, serializer):
         serializer.save(modified_by=self.request.user)
+
+
+class MetaDataAPI(APIView):
+    permission_classes = [IsAuthenticated]
+    SECTIONS = {
+        "user": ("Profile", Profile, ["id", "name", "is_default"]),
+        "project_type": ("Project Type", ProjectType, ["id", "name", "is_default"]),
+        "project": ("Project Status", Status, ["id", "name", "is_default"]),
+        "task": ("Task Status", Status, ["id", "name", "is_default"]),
+        "subtask": ("SubTask Status", Status, ["id", "name", "is_default"]),#if i have to add new model in this then i can add hare 
+    }
+    def get(self, request):
+        if not is_admin_or_super_admin(request.user):
+            return Response(
+                {"message": "You do not have permission for this."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        name_param = request.query_params.get('name', '').strip().lower()
+        if name_param:
+            requested = [n.strip() for n in name_param.split(',') if n.strip()]
+            invalid = [n for n in requested if n not in self.SECTIONS]
+            if invalid:
+                return Response(
+                    {
+                        "error": f"Invalid name: {', '.join(invalid)}.",
+                        "allowed_names": list(self.SECTIONS.keys())
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        else:
+            requested = list(self.SECTIONS.keys())
+        response_data = {}
+        for key in requested:
+            title, model, fields = self.SECTIONS[key]
+            queryset = model.objects.all()
+            if model is not Profile:
+                queryset = queryset.order_by('id')
+            items = list(queryset.values(*fields))
+            response_data[key] = {"name": title,"total_count": len(items), "items": items, }       
+        return Response(response_data)
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
