@@ -1,10 +1,10 @@
 from rest_framework import serializers
 from .models import User, Profile, Client, Project,ProjectAttachment,ProjectTask,TaskComment,ProjectType,ProjectMapping,ProjectSubTask,Status,ContactInfo,UserAddress
-from .utils import generate_unique_username,send_team_leader_project_email
+from .utils import generate_unique_username,send_team_leader_project_email,validate_permission_ids
 from django.db import transaction
 import json
 from django.utils import timezone
-from .permissions import AVAILABLE_PERMISSIONS
+from django.contrib.auth.models import Permission
 
 class JSONListField(serializers.ListField):
     def to_internal_value(self, data):
@@ -124,6 +124,12 @@ def validate_name_or_integer_id(value, model, field_name):
 
 class UserSerializer(serializers.ModelSerializer):
     profile = serializers.JSONField(required=True,allow_null=False,write_only=True )
+    profile_permissions = serializers.ListField(
+    child=StrictIntegerField(),
+    required=False,
+    write_only=True,
+    allow_empty=True
+)
     username = serializers.CharField(required=False,allow_null=True,allow_blank=False,trim_whitespace=True)
     profile_details = serializers.SerializerMethodField(read_only=False)
     contactinfo = JSONListField(child=serializers.DictField(),write_only=True,required=False)
@@ -140,7 +146,7 @@ class UserSerializer(serializers.ModelSerializer):
     modified_at = serializers.DateTimeField(read_only=True)
     class Meta:
         model = User
-        fields = ['id','username','first_name','last_name','address','password','profile',
+        fields = ['id','username','first_name','last_name','address','password','profile','profile_permissions',
             'contactinfo','addresses','profile_details','date_of_birth', 'gender','nationality',
             'image','blood_group','emergency_contact_name','emergency_contact_number','emergency_contact_relationship',
             'status','created_by','created_at','modified_by', 'modified_at']
@@ -184,6 +190,14 @@ class UserSerializer(serializers.ModelSerializer):
         if 'email' in self.initial_data:
             raise serializers.ValidationError({
                 'email': 'Email must be provided inside contactinfo.'
+            })
+        # profile_permissions is only allowed during User creation.
+        if self.instance and 'profile_permissions' in attrs:
+            raise serializers.ValidationError({
+                'profile_permissions': (
+                    'Profile permissions can only be assigned '
+                    'during the first User creation.'
+                )
             })
 
         
@@ -355,35 +369,169 @@ class UserSerializer(serializers.ModelSerializer):
                         })
 
         
-        # CREATE USER: Only Email is required
+        # CREATE USER
         if not self.instance:
-            # Admin cannot assign Admin profile while creating user
+
             request = self.context.get('request')
-            if request:
-                logged_in_profile = (
-                    request.user.profile.name.strip().casefold().replace(" ", "")
-                    if request.user.profile else ""
+
+            if not request:
+                raise serializers.ValidationError({
+                    'profile': 'Request context is required.'
+                })
+
+            logged_in_profile = (
+                request.user.profile.name.strip()
+                .casefold()
+                .replace(" ", "")
+                if request.user.profile else ""
+            )
+
+            selected_profile = attrs.get('profile')
+
+            if not selected_profile:
+                raise serializers.ValidationError({
+                    'profile': 'Profile is required.'
+                })
+
+            selected_profile_name = (
+                selected_profile.name.strip()
+                .casefold()
+                .replace(" ", "")
+            )
+
+            # Admin cannot create Admin or Super Admin users.
+            if (
+                logged_in_profile == 'admin'
+                and selected_profile_name in ['admin', 'superadmin']
+            ):
+                raise serializers.ValidationError({
+                    'profile': (
+                        'Admin cannot assign Admin or Super Admin '
+                        'profile to a user.'
+                    )
+                })
+
+            # First User creation: permissions must be configured.
+            if not selected_profile.permissions_configured:
+
+                if 'profile_permissions' not in attrs:
+                    raise serializers.ValidationError({
+                        'profile_permissions': (
+                            'Permission IDs are required while '
+                            'creating the first user for this profile.'
+                        )
+                    })
+
+                if logged_in_profile not in ['admin', 'superadmin']:
+                    raise serializers.ValidationError({
+                        'profile_permissions': (
+                            'Only Admin or Super Admin can assign '
+                            'profile permissions.'
+                        )
+                    })
+
+                permission_ids = attrs['profile_permissions']
+
+                if len(permission_ids) != len(set(permission_ids)):
+                    raise serializers.ValidationError({
+                        'profile_permissions': (
+                            'Duplicate permission IDs are not allowed.'
+                        )
+                    })
+
+                permissions = Permission.objects.filter(
+                    id__in=permission_ids
                 )
 
-                selected_profile = attrs.get('profile')
-                if (
-                    logged_in_profile == 'admin'
-                    and selected_profile
-                    and selected_profile.name.strip().casefold().replace(" ", "") == 'admin'
-                ):
+                if permissions.count() != len(permission_ids):
                     raise serializers.ValidationError({
-                        'profile': 'Admin cannot assign Admin profile to a user.'
+                        'profile_permissions': (
+                            'One or more permission IDs are invalid.'
+                        )
                     })
+
+                # Admin can assign only permissions available in own profile.
+                if logged_in_profile == 'admin':
+
+                    admin_permission_ids = set(
+                        request.user.profile.permissions.values_list(
+                            'id',
+                            flat=True
+                        )
+                    )
+
+                    restricted_ids = [
+                        permission_id
+                        for permission_id in permission_ids
+                        if permission_id not in admin_permission_ids
+                    ]
+
+                    if restricted_ids:
+                        raise serializers.ValidationError({
+                            'profile_permissions': {
+                                'restricted_ids': restricted_ids,
+                                'message': (
+                                    'Admin can assign only permissions '
+                                    'available in their own profile.'
+                                )
+                            }
+                        })
+
+                attrs['profile_permissions'] = list(permissions)
+
+            else:
+
+                if 'profile_permissions' in attrs:
+                    raise serializers.ValidationError({
+                        'profile_permissions': (
+                            'Permissions are already configured for '
+                            'this profile. Do not send this field.'
+                        )
+                    })
+
+            # Existing email requirement.
             contactinfo_data = attrs.get('contactinfo', [])
+
             emails = [
                 item.get('email')
                 for item in contactinfo_data
                 if item.get('email')
             ]
+
             if not emails:
                 raise serializers.ValidationError({
                     'contactinfo': 'Email is required.'
                 })
+      
+        # CREATE USER: Only Email is required
+        # if not self.instance:
+        #     # Admin cannot assign Admin profile while creating user
+        #     request = self.context.get('request')
+        #     if request:
+        #         logged_in_profile = (
+        #             request.user.profile.name.strip().casefold().replace(" ", "")
+        #             if request.user.profile else ""
+        #         )
+
+        #         selected_profile = attrs.get('profile')
+        #         if (
+        #             logged_in_profile == 'admin'
+        #             and selected_profile
+        #             and selected_profile.name.strip().casefold().replace(" ", "") == 'admin'
+        #         ):
+        #             raise serializers.ValidationError({
+        #                 'profile': 'Admin cannot assign Admin profile to a user.'
+        #             })
+        #     contactinfo_data = attrs.get('contactinfo', [])
+        #     emails = [
+        #         item.get('email')
+        #         for item in contactinfo_data
+        #         if item.get('email')
+        #     ]
+        #     if not emails:
+        #         raise serializers.ValidationError({
+        #             'contactinfo': 'Email is required.'
+        #         })
 
 
         # CREATE USER: Email, phone and address required
@@ -440,9 +588,17 @@ class UserSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def create(self, validated_data):
         profile = validated_data.pop('profile', None)
+        profile_permissions = validated_data.pop(
+            'profile_permissions',
+            None
+)
         contactinfo_data = validated_data.pop('contactinfo', [])
         addresses_data = validated_data.pop('addresses', [])
         password = validated_data.pop('password', None)
+        # profile = validated_data.pop('profile', None)
+        # contactinfo_data = validated_data.pop('contactinfo', [])
+        # addresses_data = validated_data.pop('addresses', [])
+        # password = validated_data.pop('password', None)
 
         # Primary email select karo
         primary_email_data = next(
@@ -473,6 +629,42 @@ class UserSerializer(serializers.ModelSerializer):
             profile = Profile.objects.filter(
                 is_default=True
             ).first()
+
+        if profile is None:
+            raise serializers.ValidationError({
+                'profile': 'No valid profile was selected.'
+            })
+
+        # Lock profile to avoid simultaneous first-user configuration.
+        profile = Profile.objects.select_for_update().get(
+            pk=profile.pk
+        )
+
+        if not profile.permissions_configured:
+
+            if profile_permissions is None:
+                raise serializers.ValidationError({
+                    'profile_permissions': (
+                        'Permission IDs are required for this profile.'
+                    )
+                })
+
+            # Assign permissions to the Profile.
+            profile.permissions.set(profile_permissions)
+
+            profile.permissions_configured = True
+
+            profile.save(
+                update_fields=['permissions_configured']
+            )
+
+        elif profile_permissions is not None:
+
+            raise serializers.ValidationError({
+                'profile_permissions': (
+                    'Permissions are already configured for this profile.'
+                )
+            })
 
         username = validated_data.pop('username', None)
         user = User(
@@ -1530,8 +1722,21 @@ class ContactInfoSerializer(serializers.ModelSerializer):
         ).exists()
 
         # Agar is type ka pehla record hai, then automatically primary bana do.
-        if not existing_primary:
-            is_primary = True
+        # if not existing_primary:
+        #     is_primary = True
+
+        if contact_type == 'Phone':
+            is_primary = validated_data.pop('is_primary', False)
+        else:
+            if not existing_primary:
+                is_primary = True
+
+        if is_primary:
+            ContactInfo.objects.filter(
+                user=user,
+                contact_type=contact_type,
+                is_primary=True
+            ).update(is_primary=False)
 
         # Naya record primary hai toh purana primary hata do.
         if is_primary:
@@ -1798,20 +2003,20 @@ class UserAddressSerializer(serializers.ModelSerializer):
 
 
 class ProfileSerializer(serializers.ModelSerializer):
-    permissions = serializers.ListField(
-        child=serializers.CharField(),
-        required=False
-    )
+    name = serializers.CharField(required=False)
+    permissions = serializers.ListField(child=StrictIntegerField(),
+        required=False,write_only=True)
+    permissions_configured = serializers.BooleanField(read_only=True)
     class Meta:
         model = Profile
-        fields = ['id', 'name', 'is_default', 'permissions']
-        read_only_fields = ['is_default']
+        fields = ['id','name','is_default','permissions','permissions_configured']
+        read_only_fields = ['id','is_default','permissions_configured']
+            
+        
     def validate_name(self, value):
         raw_name = self.initial_data.get('name')
         if not isinstance(raw_name, str):
-            raise serializers.ValidationError(
-                "Profile name must be a string."
-            )
+            raise serializers.ValidationError("Profile name must be a string.")
         value = value.strip()
         if not value:
             raise serializers.ValidationError(
@@ -1821,9 +2026,14 @@ class ProfileSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Profile name must contain only alphabets."
             )
-        queryset = Profile.objects.filter(name__iexact=value)
+        queryset = Profile.objects.filter(
+            name__iexact=value
+        )
         if self.instance:
-            queryset = queryset.exclude(pk=self.instance.pk)
+            queryset = queryset.exclude(
+                pk=self.instance.pk
+            )
+
         if queryset.exists():
             raise serializers.ValidationError(
                 "A profile with this name already exists."
@@ -1831,59 +2041,421 @@ class ProfileSerializer(serializers.ModelSerializer):
         return value
 
     def validate_permissions(self, value):
-        # Check duplicate permissions
-        if len(value) != len(set(value)):
+        # Permissions can only be assigned while updating a Profile.
+        if not self.instance:
             raise serializers.ValidationError(
-                "Duplicate permissions are not allowed."
+                "Permissions cannot be assigned while creating a Profile."
             )
-        # Check whether permissions exist
-        invalid_permissions = [
-            permission
-            for permission in value
-            if permission not in AVAILABLE_PERMISSIONS
-        ]
-        if invalid_permissions:
-            raise serializers.ValidationError({
-                "invalid_permissions": invalid_permissions,
-                "message": "Invalid permission codes."
-            })
+        # Check duplicate IDs and validate actual Permission records.
+        try:
+            permissions = validate_permission_ids(value)
+        except ValueError as error:
+            raise serializers.ValidationError(str(error))
+
         request = self.context.get('request')
+
         if not request:
             raise serializers.ValidationError(
                 "Request context is required."
             )
+
         user = request.user
-        profile = getattr(user, 'profile', None)
-        if not profile:
+        user_profile = getattr(user, 'profile', None)
+        if not user_profile:
             raise serializers.ValidationError(
                 "You do not have permission to assign permissions."
             )
-        profile_name = (
-            profile.name.strip().casefold().replace(" ", "")
+        logged_in_profile = (
+            user_profile.name.strip().casefold().replace(" ", "")
         )
-        # Super Admin can assign all available permissions
-        if profile_name == "superadmin":
-            return value
-        # Admin can assign only permissions available to itself
-        if profile_name == "admin":
-            allowed_permissions = profile.permissions or []
-            restricted_permissions = [
-                permission
-                for permission in value
-                if permission not in allowed_permissions
-            ]
-            if restricted_permissions:
+        target_profile_name = (
+            self.instance.name.strip().casefold().replace(" ", "")
+        )
+        # Super Admin can assign permissions to any Profile.
+        if logged_in_profile == 'superadmin':
+            return permissions
+        # Only Admin and Super Admin can assign permissions.
+        if logged_in_profile != 'admin':
+            raise serializers.ValidationError(
+                "You do not have permission to assign permissions."
+            )
+        # Admin cannot modify Admin or Super Admin Profile permissions.
+        if target_profile_name in ['admin', 'superadmin']:
+            raise serializers.ValidationError(
+                "Admin cannot assign permissions to Admin or Super Admin Profile."
+            )
+        # Admin can assign only permissions available in own Profile.
+        admin_permission_ids = set(
+            user_profile.permissions.values_list(
+                'id',
+                flat=True
+            )
+        )
+        restricted_ids = [
+            permission.id
+            for permission in permissions
+            if permission.id not in admin_permission_ids
+        ]
+        if restricted_ids:
+            raise serializers.ValidationError({
+                "restricted_ids": restricted_ids,
+                "message": (
+                    "Admin can assign only permissions "
+                    "available in their own Profile."
+                )
+            })
+
+        return permissions
+
+    def validate(self, attrs):
+        request = self.context.get('request')
+        # PROFILE CREATE
+        if self.instance is None:
+            if 'permissions' in self.initial_data:
                 raise serializers.ValidationError({
-                    "restricted_permissions": restricted_permissions,
-                    "message": (
-                        "You can assign only permissions "
-                        "available in your own profile."
+                    'permissions': (
+                        'Permissions cannot be assigned while creating a Profile.'
                     )
                 })
-            return value
-        raise serializers.ValidationError(
-            "You do not have permission to assign permissions."
+            if 'name' not in attrs:
+                raise serializers.ValidationError({
+                    'name': 'Profile name is required.'
+                })
+            return attrs
+
+        # PROFILE UPDATE
+        if request:
+            allowed_fields = {'permissions'}
+            unexpected_fields = [
+                field
+                for field in self.initial_data.keys()
+                if field not in allowed_fields
+            ]
+            if unexpected_fields:
+                raise serializers.ValidationError({
+                    field: (
+                        'Only permissions can be updated through '
+                        'this API.'
+                    )
+                    for field in unexpected_fields
+                })
+            # PUT requires permissions.
+            if (
+                request.method == 'PUT'
+                and 'permissions' not in self.initial_data
+            ):
+                raise serializers.ValidationError({
+                    'permissions': (
+                        'Permissions field is required for PUT.'
+                    )
+                })
+        return attrs
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        permissions = validated_data.pop(
+            'permissions',
+            None
         )
+
+        # PATCH without permissions: no changes.
+        if permissions is None:
+            return instance
+        # Replace existing permissions with submitted permissions.
+        instance.permissions.set(permissions)
+        instance.permissions_configured = True
+        instance.save(
+            update_fields=['permissions_configured']
+        )
+        return instance
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Return actual Permission IDs in GET response.
+        data['permissions'] = list(
+            instance.permissions.order_by('id').values_list(
+                'id',
+                flat=True
+            )
+        )
+        return data
+
+
+# class ProfileSerializer(serializers.ModelSerializer):
+#     name = serializers.CharField(required=False)
+
+#     permissions = serializers.PrimaryKeyRelatedField(
+#         many=True,
+#         queryset=Permission.objects.select_related(
+#             "content_type"
+#         ).all(),
+#         required=False
+#     )
+
+#     class Meta:
+#         model = Profile
+#         fields = [
+#             "id",
+#             "name",
+#             "is_default",
+#             "permissions",
+#             "permissions_configured",
+#         ]
+#         read_only_fields = [
+#             "id",
+#             "is_default",
+#             "permissions_configured",
+#         ]
+
+#     def validate_name(self, value):
+#         if not isinstance(value, str):
+#             raise serializers.ValidationError(
+#                 "Profile name must be a string."
+#             )
+
+#         value = value.strip()
+
+#         if not value:
+#             raise serializers.ValidationError(
+#                 "Profile name cannot be empty."
+#             )
+
+#         if not value.replace(" ", "").isalpha():
+#             raise serializers.ValidationError(
+#                 "Profile name must contain only alphabets."
+#             )
+
+#         queryset = Profile.objects.filter(name__iexact=value)
+
+#         if self.instance:
+#             queryset = queryset.exclude(pk=self.instance.pk)
+
+#         if queryset.exists():
+#             raise serializers.ValidationError(
+#                 "A profile with this name already exists."
+#             )
+
+#         return value
+
+#     def validate_permissions(self, value):
+
+#         # Profile create ke time permissions allowed nahi hain.
+#         if self.instance is None:
+#             raise serializers.ValidationError(
+#                 "Permissions can only be assigned when creating "
+#                 "the first user or updating an existing profile."
+#             )
+
+#         permission_ids = [
+#             permission.id for permission in value
+#         ]
+
+#         if len(permission_ids) != len(set(permission_ids)):
+#             raise serializers.ValidationError(
+#                 "Duplicate permission IDs are not allowed."
+#             )
+
+#         request = self.context.get("request")
+
+#         if not request:
+#             raise serializers.ValidationError(
+#                 "Request context is required."
+#             )
+
+#         user = request.user
+#         user_profile = getattr(user, "profile", None)
+
+#         if not user_profile:
+#             raise serializers.ValidationError(
+#                 "You do not have permission to assign permissions."
+#             )
+
+#         profile_name = (
+#             user_profile.name.strip()
+#             .casefold()
+#             .replace(" ", "")
+#         )
+
+#         # Super Admin can assign all existing permissions.
+#         if profile_name == "superadmin":
+#             return value
+
+#         # Admin can assign only permissions available in its profile.
+#         if profile_name == "admin":
+
+#             allowed_permission_ids = set(
+#                 user_profile.permissions.values_list(
+#                     "id",
+#                     flat=True
+#                 )
+#             )
+
+#             restricted_permissions = [
+#                 permission_id
+#                 for permission_id in permission_ids
+#                 if permission_id not in allowed_permission_ids
+#             ]
+
+#             if restricted_permissions:
+#                 raise serializers.ValidationError({
+#                     "restricted_permissions": restricted_permissions,
+#                     "message": (
+#                         "You can assign only permissions available "
+#                         "in your own profile."
+#                     )
+#                 })
+
+#             return value
+
+#         raise serializers.ValidationError(
+#             "You do not have permission to assign permissions."
+#         )
+
+#     def validate(self, attrs):
+
+#         if self.instance is None:
+
+#             # New Profile requires name.
+#             if "name" not in attrs:
+#                 raise serializers.ValidationError({
+#                     "name": "Profile name is required."
+#                 })
+
+#             # New Profile cannot receive permissions.
+#             if "permissions" in attrs:
+#                 raise serializers.ValidationError({
+#                     "permissions": (
+#                         "Permissions cannot be assigned while "
+#                         "creating a profile."
+#                     )
+#                 })
+
+#         else:
+
+#             # Existing Profile name cannot be changed through this API.
+#             if "name" in attrs:
+#                 raise serializers.ValidationError({
+#                     "name": "Profile name cannot be updated."
+#                 })
+
+#             # PUT requires permission IDs.
+#             if not self.partial and "permissions" not in attrs:
+#                 raise serializers.ValidationError({
+#                     "permissions": "This field is required."
+#                 })
+
+#         return attrs
+
+#     @transaction.atomic
+#     def update(self, instance, validated_data):
+
+#         permissions_provided = "permissions" in validated_data
+
+#         permissions = validated_data.pop("permissions", [])
+
+#         instance = super().update(instance, validated_data)
+
+#         if permissions_provided:
+
+#             instance.permissions.set(permissions)
+
+#             instance.permissions_configured = True
+
+#             instance.save(
+#                 update_fields=["permissions_configured"]
+#             )
+
+#         return instance
+
+
+
+# class ProfileSerializer(serializers.ModelSerializer):
+#     permissions = serializers.ListField(
+#         child=serializers.CharField(),
+#         required=False
+#     )
+#     class Meta:
+#         model = Profile
+#         fields = ['id', 'name', 'is_default', 'permissions']
+#         read_only_fields = ['is_default']
+#     def validate_name(self, value):
+#         raw_name = self.initial_data.get('name')
+#         if not isinstance(raw_name, str):
+#             raise serializers.ValidationError(
+#                 "Profile name must be a string."
+#             )
+#         value = value.strip()
+#         if not value:
+#             raise serializers.ValidationError(
+#                 "Profile name cannot be empty."
+#             )
+#         if not value.replace(" ", "").isalpha():
+#             raise serializers.ValidationError(
+#                 "Profile name must contain only alphabets."
+#             )
+#         queryset = Profile.objects.filter(name__iexact=value)
+#         if self.instance:
+#             queryset = queryset.exclude(pk=self.instance.pk)
+#         if queryset.exists():
+#             raise serializers.ValidationError(
+#                 "A profile with this name already exists."
+#             )
+#         return value
+
+#     def validate_permissions(self, value):
+#         # Check duplicate permissions
+#         if len(value) != len(set(value)):
+#             raise serializers.ValidationError(
+#                 "Duplicate permissions are not allowed."
+#             )
+#         # Check whether permissions exist
+#         invalid_permissions = [
+#             permission
+#             for permission in value
+#             if permission not in AVAILABLE_PERMISSIONS
+#         ]
+#         if invalid_permissions:
+#             raise serializers.ValidationError({
+#                 "invalid_permissions": invalid_permissions,
+#                 "message": "Invalid permission codes."
+#             })
+#         request = self.context.get('request')
+#         if not request:
+#             raise serializers.ValidationError(
+#                 "Request context is required."
+#             )
+#         user = request.user
+#         profile = getattr(user, 'profile', None)
+#         if not profile:
+#             raise serializers.ValidationError(
+#                 "You do not have permission to assign permissions."
+#             )
+#         profile_name = (
+#             profile.name.strip().casefold().replace(" ", "")
+#         )
+#         # Super Admin can assign all available permissions
+#         if profile_name == "superadmin":
+#             return value
+#         # Admin can assign only permissions available to itself
+#         if profile_name == "admin":
+#             allowed_permissions = profile.permissions or []
+#             restricted_permissions = [
+#                 permission
+#                 for permission in value
+#                 if permission not in allowed_permissions
+#             ]
+#             if restricted_permissions:
+#                 raise serializers.ValidationError({
+#                     "restricted_permissions": restricted_permissions,
+#                     "message": (
+#                         "You can assign only permissions "
+#                         "available in your own profile."
+#                     )
+#                 })
+#             return value
+#         raise serializers.ValidationError(
+#             "You do not have permission to assign permissions."
+#         )
 
 # class ProfileSerializer(serializers.ModelSerializer):
 #     class Meta:

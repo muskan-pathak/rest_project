@@ -15,28 +15,17 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .models import User, Profile, Client, Project, ProjectAttachment, ProjectTask, TaskComment, ProjectType, ProjectMapping, ProjectSubTask, Status, ContactInfo, UserAddress
 from .serializers import (UserSerializer,ClientSerializer,LoginSerializer,SendOTPSerializer,VerifyOTPSerializer,
 ForgotPasswordSerializer,ResetPasswordSerializer,ProjectSerializer,ProjectAttachmentSerializer,ProfileSerializer,ProjectTaskSerializer,TaskCommentSerializer,ProjectTypeSerializer,StatusSerializer,ProjectMappingSerializer,ProjectSubTaskSerializer,)
-from .utils import validate_user_otp, send_limited_otp,can_update_project,is_admin_or_super_admin,is_super_admin,is_admin,exclude_super_admin_created,get_accessible_subtasks,can_delete_project,can_update_task,has_modify_subtask_permission,has_delete_subtask_permission,apply_task_filters,clear_teamleader_assignments
+from .utils import validate_user_otp, send_limited_otp,can_update_project,is_admin_or_super_admin,is_super_admin,is_admin,exclude_super_admin_created,get_accessible_subtasks,can_delete_project,can_update_task,has_modify_subtask_permission,has_delete_subtask_permission,apply_task_filters,clear_teamleader_assignments,has_model_permission,check_model_permission
 import logging
 import json
 from django.utils.dateparse import parse_date
 from django.db.models import ProtectedError
-from django.contrib.auth.models import Group, Permission
-from django.contrib.auth import get_user_model
-from django.contrib.contenttypes.models import ContentType
-from django.apps import apps
-from rest_framework.exceptions import PermissionDenied
-from .permissions import (
-    check_model_permission,
-    get_user_role,
-    AVAILABLE_PERMISSIONS,
-    MODEL_PERMISSION_MAP,
-    FULL_ACCESS_ROLES,
-    get_permission_codename,
-    get_permission_object,
-    get_model_class,
-    get_group_permissions,
-)
-# from .permissions import check_model_permission
+from django.contrib.auth.models import Permission
+
+
+
+
+
 
 def get_accessible_projects(user, queryset):
     profile_name = (
@@ -110,7 +99,11 @@ def get_accessible_tasks(user, queryset):
 class UserListCreateAPI(APIView): # this is for creating users and listing all users
     permission_classes = [IsAuthenticated] # this for allowing any user to acess this view
     def get(self, request):
-        check_model_permission(request.user, "user", "view")
+        if not check_model_permission(request.user, "user", "view"):
+                return Response(
+        {"error": "You do not have permission to view users."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         allowed_params = {'status','search','first_name','last_name','email','profile','phone','is_default','page'}
         invalid_params = set(request.query_params.keys()) - allowed_params
         if invalid_params:
@@ -213,8 +206,12 @@ class UserListCreateAPI(APIView): # this is for creating users and listing all u
         return paginator.get_paginated_response(serializer.data)
 
     def post(self, request):
+        if not check_model_permission(request.user, "user", "create"):
+                return Response(
+        {"error": "You do not have permission to create users."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         # Check user create permission
-        check_model_permission(request.user, "user", "create")
         serializer = UserSerializer(
             data=request.data,
             context={'request': request}
@@ -597,7 +594,11 @@ class UserDetailAPI(APIView):
     #     return self.delete_contact_records(request, user)
                
     def get(self, request, pk):
-        check_model_permission(request.user, "user", "view")
+        if not check_model_permission(request.user, "user", "view"):
+                return Response(
+        {"error": "You do not have permission to view users."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         user_status = request.query_params.get('status', 'Active').strip()
         if user_status.lower() not in ['active', 'inactive']:
             return Response(
@@ -621,7 +622,11 @@ class UserDetailAPI(APIView):
         )
 
     def put(self, request, pk):
-        check_model_permission(request.user, "user", "update")
+        if not check_model_permission(request.user, "user", "update"):
+             return Response(
+        {"error": "You do not have permission to update users."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         user = self.get_user(pk, request)
         if user is None:
             return Response(
@@ -647,10 +652,26 @@ class UserDetailAPI(APIView):
     def patch(self, request, pk):
         action = request.data.get('action')
         if action == 'delete':
-            check_model_permission(request.user, "user", "delete")
+            if not check_model_permission(
+                request.user, "user", "delete"
+            ):
+                return Response(
+                    {"error": "You do not have permission to delete users."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
         else:
-            check_model_permission(request.user, "user", "update")
-            user = self.get_user(pk, request)
+            if not check_model_permission(
+                request.user, "user", "update"
+            ):
+                return Response(
+                    {"error": "You do not have permission to update users."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        # if action == 'delete':
+        #     check_model_permission(request.user, "user", "delete")
+        # else:
+        #     check_model_permission(request.user, "user", "update")
+        user = self.get_user(pk, request)
         if user is None:
             return Response(
                 {"error": "User not found"},
@@ -951,7 +972,11 @@ class ResetPasswordAPIView(APIView):
 class ClientListCreateAPI(APIView):
     permission_classes = [IsAuthenticated]
     def get(self, request): # to get the list of clients
-        check_model_permission(request.user, "client", "view")
+        if not check_model_permission(request.user, "client", "view"):
+            return Response(
+        {"error": "You do not have permission to view clients."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         client_status = request.query_params.get('status', 'Active')
         if is_admin_or_super_admin(request.user):
             clients = Client.objects.filter(
@@ -1011,9 +1036,12 @@ class ClientListCreateAPI(APIView):
        
 
     def post(self, request): 
-        check_model_permission(request.user, "client", "create")
+        if not check_model_permission(request.user, "client", "create"):
+                return Response(
+        {"error": "You do not have permission to create clients."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         serializer = ClientSerializer(data=request.data)
-
         if serializer.is_valid():
             serializer.save(
                 created_by=request.user,
@@ -1042,7 +1070,11 @@ class ClientDetailAPI(APIView):
         return clients.first()
 
     def get(self, request, pk):
-        check_model_permission(request.user, "client", "view")
+        if not check_model_permission(request.user, "client", "view"):
+                return Response(
+        {"error": "You do not have permission to view clients."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         client = self.get_client(pk,request) # calling helper method to get active client
         if client is None: # check krta h helper method ko clent mila ya nhi
             return Response(
@@ -1055,7 +1087,11 @@ class ClientDetailAPI(APIView):
 
     
     def put(self, request, pk):
-        check_model_permission(request.user, "client", "update")
+        if not check_model_permission(request.user, "client", "update"):
+            return Response(
+        {"error": "You do not have permission to update clients."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         client = self.get_client(pk,request)
         if client is None:
             return Response(
@@ -1075,6 +1111,18 @@ class ClientDetailAPI(APIView):
         )
 
     def patch(self, request, pk):
+        if not request.data:
+            if not check_model_permission(request.user, "client", "delete"):
+                return Response(
+                    {"error": "You do not have permission to delete clients."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        else:
+            if not check_model_permission(request.user, "client", "update"):
+                return Response(
+                    {"error": "You do not have permission to update clients."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
         client = self.get_client(pk,request)
         if client is None:
             return Response(
@@ -1083,10 +1131,10 @@ class ClientDetailAPI(APIView):
             )
 
         # Check permission
-        if not request.data:
-            check_model_permission(request.user, "client", "delete")
-        else:
-            check_model_permission(request.user, "client", "update")
+        # if not request.data:
+        #     check_model_permission(request.user, "client", "delete")
+        # else:
+        #     check_model_permission(request.user, "client", "update")
 
         if not request.data: # soft delete 
             client.status = 'Inactive'
@@ -1248,7 +1296,11 @@ class ProjectListCreateAPI(APIView):
         )
 
     def get(self, request):
-        check_model_permission(request.user, "project", "view")
+        if not check_model_permission(request.user, "project", "view"):
+                return Response(
+        {"error": "You do not have permission to view projects."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         project_status_filter = request.query_params.get('status', '').strip()
         is_deleted = request.query_params.get(
             'is_deleted', 'false'
@@ -1416,7 +1468,12 @@ class ProjectListCreateAPI(APIView):
     
     @transaction.atomic
     def post(self, request):
-        check_model_permission(request.user, "project", "create")
+        if not check_model_permission(request.user, "project", "create"):
+            return Response(
+        {"error": "You do not have permission to create projects."},
+        status=status.HTTP_403_FORBIDDEN
+    )
+
         # Only Admin and Super Admin can create projects
         # allowed_profiles = ['Admin', 'Super Admin']
         # user_profile = request.user.profile.name
@@ -1471,7 +1528,11 @@ class ProjectDetailAPI(APIView):
             return None
 
     def get(self, request, pk):
-        check_model_permission(request.user, "project", "view")
+        if not check_model_permission(request.user, "project", "view"):
+            return Response(
+        {"error": "You do not have permission to view projects."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         project = self.get_project(pk,request)
         if project is None:
             return Response(
@@ -1486,7 +1547,11 @@ class ProjectDetailAPI(APIView):
 
     @transaction.atomic
     def put(self, request, pk):
-        check_model_permission(request.user, "project", "update")
+        if not check_model_permission(request.user, "project", "update"):
+            return Response(
+        {"error": "You do not have permission to update projects."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         project = self.get_project(pk,request)
         if project is None:
             return Response(
@@ -1519,12 +1584,27 @@ class ProjectDetailAPI(APIView):
     @transaction.atomic
     def patch(self, request, pk):
         # Model-level permission check
-        if request.data.get('action') == 'delete':
-            check_model_permission(request.user, "project", "delete")
-        else:
-            check_model_permission(request.user, "project", "update")
+        # if request.data.get('action') == 'delete':
+        #     check_model_permission(request.user, "project", "delete")
+        # else:
+        #     check_model_permission(request.user, "project", "update")
         # Project soft delete
         if request.data.get('action') == 'delete':
+            if not check_model_permission(
+                request.user, "project", "delete"
+            ):
+                return Response(
+                    {"error": "You do not have permission to delete projects."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        else:
+            if not check_model_permission(
+                request.user, "project", "update"
+            ):
+                return Response(
+                    {"error": "You do not have permission to update projects."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
             if not is_admin_or_super_admin(request.user):
                 return Response(
                     {'error': 'You do not have permission to delete this project.'},
@@ -1607,14 +1687,19 @@ class ProjectDetailAPI(APIView):
 
     @transaction.atomic
     def delete(self, request, pk):
-        if 'attachment_ids_delete' in request.data:
-            check_model_permission(
-                request.user, "project_attachment", "delete"
+        if not check_model_permission(request.user, "project", "delete"):
+            return Response(
+                {"error": "You do not have permission to delete projects or their attachments."},
+                status=status.HTTP_403_FORBIDDEN
             )
-        else:
-            check_model_permission(
-                request.user, "project", "delete"
-            )
+        # if 'attachment_ids_delete' in request.data:
+        #     check_model_permission(
+        #         request.user, "project_attachment", "delete"
+        #     )
+        # else:
+        #     check_model_permission(
+        #         request.user, "project", "delete"
+        #     )
 
         project = self.get_project(pk,request)
         if project is None:
@@ -1792,9 +1877,9 @@ class ProfileListCreateView(generics.ListCreateAPIView):
         )
 
     def list(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "profile", "view"
-    )
+    #     check_model_permission(
+    #     request.user, "profile", "view"
+    # )
         # profile_name = self.get_profile_name(request.user)
 
         # if profile_name not in ['admin', 'superadmin']:
@@ -1806,18 +1891,24 @@ class ProfileListCreateView(generics.ListCreateAPIView):
         return super().list(request, *args, **kwargs)
 
     def create(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "profile", "create"
-    )
-        # profile_name = self.get_profile_name(request.user)
-
-        # if profile_name not in ['admin', 'superadmin']:
-        #     return Response(
-        #         {"message": "You do not have permission for this."},
-        #         status=status.HTTP_403_FORBIDDEN
-        #     )
-
+        profile_name = self.get_profile_name(request.user)
+        if profile_name not in ['admin', 'superadmin']:
+            return Response(
+                {"message": "You do not have permission for this."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         return super().create(request, *args, **kwargs)
+
+    # def create(self, request, *args, **kwargs):
+    #     # profile_name = self.get_profile_name(request.user)
+
+    #     # if profile_name not in ['admin', 'superadmin']:
+    #     #     return Response(
+    #     #         {"message": "You do not have permission for this."},
+    #     #         status=status.HTTP_403_FORBIDDEN
+    #     #     )
+
+    #     return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
         profile_name = self.get_profile_name(self.request.user)
@@ -1863,7 +1954,7 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
             type('obj', (), {'profile': profile})()
         )
         # Admin cannot modify Super Admin profile
-        if target_profile_name == "superadmin":
+        if target_profile_name in ['admin', 'superadmin']:
             return Response(
                 {"message": "You do not have permission for this."},
                 status=status.HTTP_403_FORBIDDEN
@@ -1982,9 +2073,6 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # GET single profile
     def retrieve(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "profile", "view"
-    )
         # profile_name = self.get_profile_name(request.user)
         # if profile_name not in ['admin', 'superadmin']:
         #     return Response(
@@ -1996,11 +2084,7 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # PUT
     def update(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "profile", "update"
-    )
         profile = self.get_object()
-
         response = self.check_profile_permission(
             request, profile, "update"
         )
@@ -2012,9 +2096,6 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # PATCH
     def partial_update(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "profile", "update"
-    )
         profile = self.get_object()
 
         response = self.check_profile_permission(
@@ -2028,19 +2109,12 @@ class ProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # DELETE
     def destroy(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "profile", "delete"
-    )
-
         profile = self.get_object()
-
         response = self.check_profile_permission(
             request, profile, "delete"
         )
-
         if response:
             return response
-
         profile.delete()
 
         return Response(
@@ -2088,9 +2162,13 @@ class ProjectTypeListCreateView(generics.ListCreateAPIView):
         return ProjectType.objects.none()
 
     def list(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "project_type", "view"
-    )
+        if not check_model_permission(
+        request.user, "projecttype", "view"
+    ):
+            return Response(
+            {"error": "You do not have permission to view project types."},
+            status=status.HTTP_403_FORBIDDEN
+        )
         # profile_name = self.get_profile_name(request.user)
 
         # if profile_name not in ['admin', 'superadmin', 'manager']:
@@ -2103,9 +2181,15 @@ class ProjectTypeListCreateView(generics.ListCreateAPIView):
 
     # POST
     def create(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "project_type", "create"
-    )
+        if not check_model_permission(
+        request.user, "projecttype", "create"
+    ):
+            return Response(
+            {"error": "You do not have permission to create project types."},
+            status=status.HTTP_403_FORBIDDEN
+        )
+            
+
         # profile_name = self.get_profile_name(request.user)
 
         # if profile_name not in ['admin', 'superadmin', 'manager']:
@@ -2229,9 +2313,14 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # GET single
     def retrieve(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "project_type", "view"
-    )
+        if not check_model_permission(
+        request.user, "projecttype", "view"
+    ):
+            return Response(
+            {"error": "You do not have permission to view project types."},
+            status=status.HTTP_403_FORBIDDEN
+        )
+            
         project_type = self.get_object()
 
         response = self.check_project_type_permission(
@@ -2245,11 +2334,14 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # PUT
     def update(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "project_type", "update"
-    )
+        if not check_model_permission(
+        request.user, "projecttype", "update"
+    ):
+            return Response(
+            {"error": "You do not have permission to update project types."},
+            status=status.HTTP_403_FORBIDDEN
+        )      
         project_type = self.get_object()
-
         response = self.check_project_type_permission(
             request, project_type, "update"
         )
@@ -2261,11 +2353,14 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # PATCH
     def partial_update(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "project_type", "update"
-    )
+        if not check_model_permission(
+        request.user, "projecttype", "update"
+    ):
+            return Response(
+            {"error": "You do not have permission to update project types."},
+            status=status.HTTP_403_FORBIDDEN
+        )
         project_type = self.get_object()
-
         response = self.check_project_type_permission(
             request, project_type, "update"
         )
@@ -2274,15 +2369,18 @@ class ProjectTypeDetailView(generics.RetrieveUpdateDestroyAPIView):
             return response
 
         return super().partial_update(request, *args, **kwargs)
-
-    
+  
     # DELETE
     def destroy(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "project_type", "delete"
-    )
+        if not check_model_permission(
+        request.user, "projecttype", "delete"
+    ):
+            return Response(
+            {"error": "You do not have permission to delete project types."},
+            status=status.HTTP_403_FORBIDDEN
+        )
+            
         project_type = self.get_object()
-
         response = self.check_project_type_permission(
             request, project_type, "delete"
         )
@@ -2337,15 +2435,21 @@ class ProjectMappingListCreateAPI(APIView):
 
     # GET: List Project Mappings
     def get(self, request):
-        check_model_permission(request.user, "project_mapping", "view")
-        profile_name = self.get_profile_name(request.user)
-        if profile_name not in [
-            "admin", "superadmin", "manager", "teamleader"
-        ]:
+        if not check_model_permission(
+        request.user, "projectmapping", "view"
+    ):
             return Response(
-                {"error": "You do not have permission to view project mappings."},
-                status=status.HTTP_403_FORBIDDEN
-            )
+            {"error": "You do not have permission to view project mappings."},
+            status=status.HTTP_403_FORBIDDEN
+        )  
+        profile_name = self.get_profile_name(request.user)
+        # if profile_name not in [
+        #     "admin", "superadmin", "manager", "teamleader"
+        # ]:
+        #     return Response(
+        #         {"error": "You do not have permission to view project mappings."},
+        #         status=status.HTTP_403_FORBIDDEN
+        #     )
 
         mappings = (
             ProjectMapping.objects
@@ -2408,16 +2512,21 @@ class ProjectMappingListCreateAPI(APIView):
 
     # POST: Create Project Mapping
     def post(self, request):
-        check_model_permission(request.user, "project_mapping", "create")
-        profile_name = self.get_profile_name(request.user)
-
-        if profile_name not in [
-            "manager", "admin", "superadmin", "teamleader"
-        ]:
+        if not check_model_permission(
+            request.user, "projectmapping", "create"
+        ):
             return Response(
-                {"error": "You do not have permission to create project mapping."},
+                {"error": "You do not have permission to create project mappings."},
                 status=status.HTTP_403_FORBIDDEN
             )
+        profile_name = self.get_profile_name(request.user)
+        # if profile_name not in [
+        #     "manager", "admin", "superadmin", "teamleader"
+        # ]:
+        #     return Response(
+        #         {"error": "You do not have permission to create project mapping."},
+        #         status=status.HTTP_403_FORBIDDEN
+        #     )
 
         # TeamLeader can send only project and developers
         if profile_name == "teamleader":
@@ -2471,13 +2580,19 @@ class ProjectMappingListCreateAPI(APIView):
         )
 
     def patch(self, request):
-        check_model_permission(request.user, "project_mapping", "update")
-        profile_name = self.get_profile_name(request.user)
-        if profile_name not in ["manager", "admin", "superadmin", "teamleader"]:
+        if not check_model_permission(
+            request.user, "projectmapping", "update"
+        ):
             return Response(
-                {"error": "You do not have permission to update project mapping."},
-                status=403
+                {"error": "You do not have permission to update project mappings."},
+                status=status.HTTP_403_FORBIDDEN
             )
+        profile_name = self.get_profile_name(request.user)
+        # if profile_name not in ["manager", "admin", "superadmin", "teamleader"]:
+        #     return Response(
+        #         {"error": "You do not have permission to update project mapping."},
+        #         status=403
+        #     )
 
         # TeamLeader can update only developers
         if profile_name == "teamleader":
@@ -2624,7 +2739,13 @@ class ProjectMappingDetailAPI(APIView):
 
     # GET: Retrieve Mapping
     def get(self, request, pk):
-        check_model_permission(request.user, "project_mapping", "view")
+        if not check_model_permission(
+            request.user, "projectmapping", "view"
+        ):
+            return Response(
+                {"error": "You do not have permission to view project mappings."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         mapping = self.get_object(request, pk)
 
         if mapping is None:
@@ -2645,16 +2766,22 @@ class ProjectMappingDetailAPI(APIView):
 
     # PUT: Complete Update
     def put(self, request, pk):
-        check_model_permission(request.user, "project_mapping", "update")
-        profile_name = self.get_profile_name(request.user)
-
-        if profile_name not in [
-            "superadmin", "admin", "manager", "teamleader"
-        ]:
+        if not check_model_permission(
+            request.user, "projectmapping", "update"
+        ):
             return Response(
-                {"error": "You do not have permission to update project mapping."},
+                {"error": "You do not have permission to update project mappings."},
                 status=status.HTTP_403_FORBIDDEN
             )
+        profile_name = self.get_profile_name(request.user)
+
+        # if profile_name not in [
+        #     "superadmin", "admin", "manager", "teamleader"
+        # ]:
+        #     return Response(
+        #         {"error": "You do not have permission to update project mapping."},
+        #         status=status.HTTP_403_FORBIDDEN
+        #     )
 
         mapping = self.get_object(request, pk)
 
@@ -2711,16 +2838,21 @@ class ProjectMappingDetailAPI(APIView):
     # PATCH: Partial Update / Remove TeamLeader
     @transaction.atomic
     def patch(self, request, pk):
-        check_model_permission(request.user, "project_mapping", "update")
-        profile_name = self.get_profile_name(request.user)
-
-        if profile_name not in [
-            "superadmin", "admin", "manager", "teamleader"
-        ]:
+        if not check_model_permission(
+            request.user, "projectmapping", "update"
+        ):
             return Response(
-                {"error": "You do not have permission to update project mapping."},
+                {"error": "You do not have permission to update project mappings."},
                 status=status.HTTP_403_FORBIDDEN
             )
+        profile_name = self.get_profile_name(request.user)
+        # if profile_name not in [
+        #     "superadmin", "admin", "manager", "teamleader"
+        # ]:
+        #     return Response(
+        #         {"error": "You do not have permission to update project mapping."},
+        #         status=status.HTTP_403_FORBIDDEN
+        #     )
 
         mapping = self.get_object(request, pk)
 
@@ -3245,12 +3377,6 @@ class MassUpdateAPI(APIView):
             'task': 'project_task',
             'subtask': 'project_subtask',
         }
-        check_model_permission(
-            request.user,
-            permission_models[model],
-            'update'
-        )
-
         # IDs validation
         if not isinstance(ids, list) or not ids:
             return Response(
@@ -3701,12 +3827,6 @@ class MassDeleteAPI(APIView):
             'subtask': 'project_subtask',
             'task_comment': 'task_comment',
         }
-
-        check_model_permission(
-            request.user,
-            permission_models[model],
-            'delete'
-        )
         # IDS VALIDATION
         if not isinstance(ids, list) or not ids:
             return Response(
@@ -4047,9 +4167,6 @@ class RestoreProjectAPI(APIView):
             status=status.HTTP_200_OK
         )
 
-
-
-
 class ProjectTaskListCreateAPI(APIView):
     permission_classes = [IsAuthenticated]
     def get_queryset(self):
@@ -4068,7 +4185,14 @@ class ProjectTaskListCreateAPI(APIView):
             .order_by('-id')
         )
     def get(self, request):
-        check_model_permission(request.user, "project_task", "view")
+        # Check dynamic task view permission
+        if not check_model_permission(
+            request.user, "projecttask", "view"
+        ):
+            return Response(
+                {"error": "You do not have permission to view tasks."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         profile_name = (
             request.user.profile.name.strip().casefold().replace(" ", "")
             if request.user.profile else ""
@@ -4136,12 +4260,20 @@ class ProjectTaskListCreateAPI(APIView):
         return paginator.get_paginated_response(serializer.data)
 
     def post(self, request):
-        check_model_permission(request.user, "project_task", "create")
         # allowed_profiles = ['admin', 'superadmin', 'manager', 'teamleader']
         profile_name = (
             request.user.profile.name.strip().casefold().replace(" ", "")
             if request.user.profile else ""
         )
+        # Check dynamic task create permission
+        if not check_model_permission(
+            request.user, "projecttask", "create"
+        ):
+            return Response(
+                {"error": "You do not have permission to create tasks."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         # Check task creation permission
         # if profile_name not in allowed_profiles:
         #     return Response(
@@ -4255,7 +4387,11 @@ class ProjectTaskDetailAPI(APIView):
             return None
    
     def get(self, request, pk):
-        check_model_permission(request.user, "project_task", "view")
+        if not check_model_permission(request.user, "projecttask", "view"):
+            return Response(
+        {"error": "You do not have permission to view tasks."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         task = self.get_task(pk,request)
         if task is None:
             return Response(
@@ -4273,7 +4409,11 @@ class ProjectTaskDetailAPI(APIView):
         )
     # PUT - Complete update
     def put(self, request, pk):
-        check_model_permission(request.user, "project_task", "update")
+        if not check_model_permission(request.user, "projecttask", "update"):
+            return Response(
+        {"error": "You do not have permission to update tasks."},
+        status=status.HTTP_403_FORBIDDEN
+    )
         task = self.get_task(pk,request)
         if task is None:
             return Response(
@@ -4314,10 +4454,24 @@ class ProjectTaskDetailAPI(APIView):
         )
 
     def patch(self, request, pk):
+        # Check dynamic task permission
         if request.data.get('action') == 'delete':
-            check_model_permission(request.user, "project_task", "delete")
+            if not check_model_permission(
+                request.user, "projecttask", "delete"
+            ):
+                return Response(
+                    {"error": "You do not have permission to delete tasks."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
         else:
-            check_model_permission(request.user, "project_task", "update")
+            if not check_model_permission(
+                request.user, "projecttask", "update"
+            ):
+                return Response(
+                    {"error": "You do not have permission to update tasks."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
         try:
             task = ProjectTask.objects.get(
                 pk=pk,
@@ -4328,50 +4482,119 @@ class ProjectTaskDetailAPI(APIView):
                 {'error': 'Task not found.'},
                 status=status.HTTP_404_NOT_FOUND
             )
-     
-        # if not request.data:
+
+        # PATCH soft delete
         if request.data.get('action') == 'delete':
             if not self.has_task_delete_permission(request.user, task):
                 return Response(
                     {'error': 'You do not have permission to delete this task.'},
                     status=status.HTTP_403_FORBIDDEN
                 )
+
             task.is_deleted = True
             task.modified_by = request.user
             task.save(
                 update_fields=['is_deleted', 'modified_by', 'modified_at']
             )
+
             return Response(
                 {'message': 'Task deleted successfully.'},
                 status=status.HTTP_200_OK
             )
-        # PATCH with content - Normal Partial Update
-        # if not self.has_task_modify_permission(request.user, task):
+
+        # PATCH normal partial update
         if not can_update_task(request.user, task, request.data):
             return Response(
                 {'error': "You don't have permission to update this task."},
                 status=status.HTTP_403_FORBIDDEN
             )
+
         serializer = ProjectTaskSerializer(
             task,
             data=request.data,
             partial=True,
             context={'request': request}
         )
+
         if serializer.is_valid():
             task = serializer.save(modified_by=request.user)
+
             response_serializer = ProjectTaskSerializer(
                 task,
                 context={'request': request}
             )
+
             return Response(
                 response_serializer.data,
                 status=status.HTTP_200_OK
             )
+
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
         )
+
+    
+
+    # def patch(self, request, pk):
+    #     # if request.data.get('action') == 'delete':
+    #     #     check_model_permission(request.user, "project_task", "delete")
+    #     # else:
+    #     #     check_model_permission(request.user, "project_task", "update")
+    #     try:
+    #         task = ProjectTask.objects.get(
+    #             pk=pk,
+    #             is_deleted=False
+    #         )
+    #     except ProjectTask.DoesNotExist:
+    #         return Response(
+    #             {'error': 'Task not found.'},
+    #             status=status.HTTP_404_NOT_FOUND
+    #         )
+     
+    #     # if not request.data:
+    #     if request.data.get('action') == 'delete':
+    #         if not self.has_task_delete_permission(request.user, task):
+    #             return Response(
+    #                 {'error': 'You do not have permission to delete this task.'},
+    #                 status=status.HTTP_403_FORBIDDEN
+    #             )
+    #         task.is_deleted = True
+    #         task.modified_by = request.user
+    #         task.save(
+    #             update_fields=['is_deleted', 'modified_by', 'modified_at']
+    #         )
+    #         return Response(
+    #             {'message': 'Task deleted successfully.'},
+    #             status=status.HTTP_200_OK
+    #         )
+    #     # PATCH with content - Normal Partial Update
+    #     # if not self.has_task_modify_permission(request.user, task):
+    #     if not can_update_task(request.user, task, request.data):
+    #         return Response(
+    #             {'error': "You don't have permission to update this task."},
+    #             status=status.HTTP_403_FORBIDDEN
+    #         )
+    #     serializer = ProjectTaskSerializer(
+    #         task,
+    #         data=request.data,
+    #         partial=True,
+    #         context={'request': request}
+    #     )
+    #     if serializer.is_valid():
+    #         task = serializer.save(modified_by=request.user)
+    #         response_serializer = ProjectTaskSerializer(
+    #             task,
+    #             context={'request': request}
+    #         )
+    #         return Response(
+    #             response_serializer.data,
+    #             status=status.HTTP_200_OK
+    #         )
+    #     return Response(
+    #         serializer.errors,
+    #         status=status.HTTP_400_BAD_REQUEST
+    #     )
 
 
 class RestoreTaskAPI(APIView):
@@ -4625,7 +4848,14 @@ class TaskCommentListCreateAPI(APIView):
         )
 
     def get(self, request):
-        check_model_permission(request.user, "task_comment", "view")
+        if not check_model_permission(
+            request.user, "projecttask", "view"
+        ):
+            return Response(
+                {"error": "You do not have permission to view task comments."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         comments = self.get_queryset()
         # Apply comment access permissions
         comments = get_accessible_task_comments(
@@ -4648,7 +4878,13 @@ class TaskCommentListCreateAPI(APIView):
         return paginator.get_paginated_response(serializer.data)
 
     def post(self, request):
-        check_model_permission(request.user, "task_comment", "create")
+        if not check_model_permission(
+            request.user, "projecttask", "create"
+        ):
+            return Response(
+                {"error": "You do not have permission to create task comments."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         serializer = TaskCommentSerializer(
             data=request.data,
             context={'request': request}
@@ -4717,7 +4953,13 @@ class TaskCommentDetailAPI(APIView):
         return get_object_or_404(comments, pk=pk)
 
     def get(self, request, pk):
-        check_model_permission(request.user, "task_comment", "view")
+        if not check_model_permission(
+            request.user, "projecttask", "view"
+        ):
+            return Response(
+                {"error": "You do not have permission to view task comments."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         comment = self.get_object(pk, request)
         if not can_access_task_comments(
             request.user,
@@ -4740,7 +4982,13 @@ class TaskCommentDetailAPI(APIView):
         )
  
     def put(self, request, pk):
-        check_model_permission(request.user, "task_comment", "update")
+        if not check_model_permission(
+            request.user, "projecttask", "update"
+        ):
+            return Response(
+                {"error": "You do not have permission to update task comments."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         comment = self.get_object(pk,request)
         if not can_update_task_comment(request.user, comment):
             return Response(
@@ -4760,7 +5008,13 @@ class TaskCommentDetailAPI(APIView):
             status=status.HTTP_400_BAD_REQUEST
         )
     def patch(self, request, pk):
-        check_model_permission(request.user, "task_comment", "update")
+        if not check_model_permission(
+            request.user, "projecttask", "update"
+        ):
+            return Response(
+                {"error": "You do not have permission to update task comments."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         comment = self.get_object(pk,request)
         if not can_update_task_comment(request.user, comment):
             return Response(
@@ -4784,7 +5038,13 @@ class TaskCommentDetailAPI(APIView):
         )
 
     def delete(self, request, pk):
-        check_model_permission(request.user, "task_comment", "delete")
+        if not check_model_permission(
+            request.user, "projecttask", "delete"
+        ):
+            return Response(
+                {"error": "You do not have permission to delete task comments."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         comment = self.get_object(pk,request)
         if not can_delete_task_comment(request.user, comment):
             return Response(
@@ -4828,21 +5088,29 @@ class ProjectSubTaskListCreateAPI(APIView):
 
     # GET: SubTask list
     def get(self, request):
-        check_model_permission(request.user, "project_subtask", "view")
-        profile_name = self.get_profile_name(request.user)
-        allowed_profiles = [
-            'superadmin',
-            'admin',
-            'manager',
-            'teamleader',
-            'developer'
-        ]
-
-        if profile_name not in allowed_profiles:
+        # Check dynamic SubTask view permission
+        if not check_model_permission(
+            request.user, "projecttask", "view"
+        ):
             return Response(
-                {"error": "You do not have permission for this."},
+                {"error": "You do not have permission to view SubTasks."},
                 status=status.HTTP_403_FORBIDDEN
             )
+
+        # profile_name = self.get_profile_name(request.user)
+        # allowed_profiles = [
+        #     'superadmin',
+        #     'admin',
+        #     'manager',
+        #     'teamleader',
+        #     'developer'
+        # ]
+
+        # if profile_name not in allowed_profiles:
+        #     return Response(
+        #         {"error": "You do not have permission for this."},
+        #         status=status.HTTP_403_FORBIDDEN
+        #     )
         is_deleted = request.query_params.get(
             'is_deleted', 'false'
         ).strip().lower()
@@ -4884,20 +5152,28 @@ class ProjectSubTaskListCreateAPI(APIView):
 
     # POST: Create SubTask
     def post(self, request):
-        check_model_permission(request.user, "project_subtask", "create")
         profile_name = self.get_profile_name(request.user)
-        allowed_profiles = [
-            'superadmin',
-            'admin',
-            'manager',
-            'teamleader'
-        ]
-
-        if profile_name not in allowed_profiles:
+        # Check dynamic SubTask create permission
+        if not check_model_permission(
+            request.user, "projecttask", "create"
+        ):
             return Response(
-                {"error": "You do not have permission to create a SubTask."},
+                {"error": "You do not have permission to create SubTasks."},
                 status=status.HTTP_403_FORBIDDEN
             )
+        # profile_name = self.get_profile_name(request.user)
+        # allowed_profiles = [
+        #     'superadmin',
+        #     'admin',
+        #     'manager',
+        #     'teamleader'
+        # ]
+
+        # if profile_name not in allowed_profiles:
+        #     return Response(
+        #         {"error": "You do not have permission to create a SubTask."},
+        #         status=status.HTTP_403_FORBIDDEN
+        #     )
 
         task_id = request.data.get('task')
 
@@ -4999,20 +5275,31 @@ class ProjectSubTaskDetailAPI(APIView):
 
     # GET: Retrieve single SubTask
     def get(self, request, pk):
-        check_model_permission(request.user, "project_subtask", "view")
+        if not check_model_permission(
+            request.user, "projecttask", "view"
+        ):
+            return Response(
+                {"error": "You do not have permission to view SubTasks."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         subtask = self.get_subtask(pk, request)
 
-        if not subtask:
+        if subtask is None:
             return Response(
-                {"error": "SubTask not found or you do not have permission to view it."},
+                {"error": "SubTask not found."},
                 status=status.HTTP_404_NOT_FOUND
             )
 
+        if subtask == "permission_denied":
+            return Response(
+                {"error": "You do not have permission to view this SubTask."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         serializer = ProjectSubTaskSerializer(
             subtask,
             context={'request': request}
         )
-
         return Response(
             {
                 "message": "SubTask retrieved successfully.",
@@ -5020,6 +5307,33 @@ class ProjectSubTaskDetailAPI(APIView):
             },
             status=status.HTTP_200_OK
         )
+    # def get(self, request, pk):
+    #     if not check_model_permission(request.user, "projecttask", "view"):
+    
+    #         return Response(
+    #             {"error": "You do not have permission to view SubTasks."},
+    #             status=status.HTTP_403_FORBIDDEN
+    #         )
+    #     subtask = self.get_subtask(pk, request)
+
+    #     if not subtask:
+    #         return Response(
+    #             {"error": "SubTask not found or you do not have permission to view it."},
+    #             status=status.HTTP_404_NOT_FOUND
+    #         )
+
+    #     serializer = ProjectSubTaskSerializer(
+    #         subtask,
+    #         context={'request': request}
+    #     )
+
+    #     return Response(
+    #         {
+    #             "message": "SubTask retrieved successfully.",
+    #             "data": serializer.data
+    #         },
+    #         status=status.HTTP_200_OK
+    #     )
 
     # # Permission to update
     # def has_modify_permission(self, user, subtask):
@@ -5062,7 +5376,11 @@ class ProjectSubTaskDetailAPI(APIView):
 
     # PUT: Full update
     def put(self, request, pk):
-        check_model_permission(request.user, "project_subtask", "update")
+        if not check_model_permission(request.user, "projecttask", "update"):
+            return Response(
+                {"error": "You do not have permission to update SubTasks."},
+                status=status.HTTP_403_FORBIDDEN
+            )
         subtask = self.get_subtask(pk, request)
         if subtask is None:
             return Response(
@@ -5116,13 +5434,27 @@ class ProjectSubTaskDetailAPI(APIView):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # PATCH: Partial update / Soft delete
     def patch(self, request, pk):
+        # Check dynamic SubTask permission
         if request.data.get('action') == 'delete':
-            check_model_permission(request.user, "project_subtask", "delete")
+            if not check_model_permission(
+                request.user, "projecttask", "delete"
+            ):
+                return Response(
+                    {"error": "You do not have permission to delete SubTasks."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
         else:
-            check_model_permission(request.user, "project_subtask", "update")
-        subtask = self.get_subtask(pk, request) 
+            if not check_model_permission(
+                request.user, "projecttask", "update"
+            ):
+                return Response(
+                    {"error": "You do not have permission to update SubTasks."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+        subtask = self.get_subtask(pk, request)
+
         if subtask is None:
             return Response(
                 {"error": "SubTask not found."},
@@ -5135,16 +5467,11 @@ class ProjectSubTaskDetailAPI(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # if not subtask:
-        #     return Response(
-        #         {"error": f"SubTask with ID {pk} not found."},
-        #         status=status.HTTP_404_NOT_FOUND
-        #     )
-
         profile_name = self.get_profile_name(request.user)
 
         # Soft delete
         if request.data.get('action') == 'delete':
+
             if not has_delete_subtask_permission(request.user, subtask):
                 return Response(
                     {"error": "You do not have permission to delete this SubTask."},
@@ -5153,16 +5480,19 @@ class ProjectSubTaskDetailAPI(APIView):
 
             subtask.is_deleted = True
             subtask.modified_by = request.user
-            subtask.save(update_fields=['is_deleted', 'modified_by', 'modified_at'])
+            subtask.save(
+                update_fields=['is_deleted', 'modified_by', 'modified_at']
+            )
 
             return Response(
                 {"message": "SubTask deleted successfully."},
                 status=status.HTTP_200_OK
             )
 
-        # if not self.has_modify_permission(request.user, subtask):
+        # Normal partial update
         if not has_modify_subtask_permission(
-            request.user, subtask, request.data):
+            request.user, subtask, request.data
+        ):
             return Response(
                 {"error": "You do not have permission to update this SubTask."},
                 status=status.HTTP_403_FORBIDDEN
@@ -5170,6 +5500,7 @@ class ProjectSubTaskDetailAPI(APIView):
 
         # Developer can update only status
         if profile_name == 'developer':
+
             if not request.data:
                 return Response(
                     {"error": "Please provide status to update."},
@@ -5204,6 +5535,96 @@ class ProjectSubTaskDetailAPI(APIView):
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
         )
+    
+
+    # PATCH: Partial update / Soft delete
+    # def patch(self, request, pk):
+    #     # if request.data.get('action') == 'delete':
+    #     #     check_model_permission(request.user, "project_subtask", "delete")
+    #     # else:
+    #     #     check_model_permission(request.user, "project_subtask", "update")
+    #     subtask = self.get_subtask(pk, request) 
+    #     if subtask is None:
+    #         return Response(
+    #             {"error": "SubTask not found."},
+    #             status=status.HTTP_404_NOT_FOUND
+    #         )
+
+    #     if subtask == "permission_denied":
+    #         return Response(
+    #             {"error": "You do not have permission for this."},
+    #             status=status.HTTP_403_FORBIDDEN
+    #         )
+
+    #     # if not subtask:
+    #     #     return Response(
+    #     #         {"error": f"SubTask with ID {pk} not found."},
+    #     #         status=status.HTTP_404_NOT_FOUND
+    #     #     )
+
+    #     profile_name = self.get_profile_name(request.user)
+
+    #     # Soft delete
+    #     if request.data.get('action') == 'delete':
+    #         if not has_delete_subtask_permission(request.user, subtask):
+    #             return Response(
+    #                 {"error": "You do not have permission to delete this SubTask."},
+    #                 status=status.HTTP_403_FORBIDDEN
+    #             )
+
+    #         subtask.is_deleted = True
+    #         subtask.modified_by = request.user
+    #         subtask.save(update_fields=['is_deleted', 'modified_by', 'modified_at'])
+
+    #         return Response(
+    #             {"message": "SubTask deleted successfully."},
+    #             status=status.HTTP_200_OK
+    #         )
+
+    #     # if not self.has_modify_permission(request.user, subtask):
+    #     if not has_modify_subtask_permission(
+    #         request.user, subtask, request.data):
+    #         return Response(
+    #             {"error": "You do not have permission to update this SubTask."},
+    #             status=status.HTTP_403_FORBIDDEN
+    #         )
+
+    #     # Developer can update only status
+    #     if profile_name == 'developer':
+    #         if not request.data:
+    #             return Response(
+    #                 {"error": "Please provide status to update."},
+    #                 status=status.HTTP_400_BAD_REQUEST
+    #             )
+
+    #         if set(request.data.keys()) != {'status'}:
+    #             return Response(
+    #                 {"error": "Developer can update only SubTask status."},
+    #                 status=status.HTTP_403_FORBIDDEN
+    #             )
+
+    #     serializer = ProjectSubTaskSerializer(
+    #         subtask,
+    #         data=request.data,
+    #         partial=True,
+    #         context={'request': request}
+    #     )
+
+    #     if serializer.is_valid():
+    #         serializer.save(modified_by=request.user)
+
+    #         return Response(
+    #             {
+    #                 "message": "SubTask updated successfully.",
+    #                 "data": serializer.data
+    #             },
+    #             status=status.HTTP_200_OK
+    #         )
+
+    #     return Response(
+    #         serializer.errors,
+    #         status=status.HTTP_400_BAD_REQUEST
+    #     )
 
 
 class StatusListCreateView(generics.ListCreateAPIView):
@@ -5240,9 +5661,19 @@ class StatusListCreateView(generics.ListCreateAPIView):
         return Status.objects.none()
 
     def list(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "status", "view"
-    )
+        if not check_model_permission(
+            request.user, "status", "view"
+        ):
+            return Response(
+                {"error": "You do not have permission to view statuses."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        return super().list(request, *args, **kwargs)
+
+    # def list(self, request, *args, **kwargs):
+    #     check_model_permission(
+    #     request.user, "status", "view"
+    # )
         # profile_name = self.get_profile_name(request.user)
 
         # if profile_name not in ['admin', 'superadmin', 'manager']:
@@ -5251,13 +5682,22 @@ class StatusListCreateView(generics.ListCreateAPIView):
         #         status=status.HTTP_403_FORBIDDEN
         #     )
 
-        return super().list(request, *args, **kwargs)
+        # return super().list(request, *args, **kwargs)
 
     # POST
     def create(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "status", "create"
-    )
+        if not check_model_permission(
+            request.user, "status", "create"
+        ):
+            return Response(
+                {"error": "You do not have permission to create statuses."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        return super().create(request, *args, **kwargs)
+    # def create(self, request, *args, **kwargs):
+    #     check_model_permission(
+    #     request.user, "status", "create"
+    # )
         # profile_name = self.get_profile_name(request.user)
 
         # if profile_name not in ['admin', 'superadmin', 'manager']:
@@ -5266,7 +5706,7 @@ class StatusListCreateView(generics.ListCreateAPIView):
         #         status=status.HTTP_403_FORBIDDEN
         #     )
 
-        return super().create(request, *args, **kwargs)
+        # return super().create(request, *args, **kwargs)
 
     # def perform_create(self, serializer):
     #     serializer.save(created_by=self.request.user)
@@ -5369,27 +5809,31 @@ class StatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # GET single
     def retrieve(self, request, *args, **kwargs):
-        check_model_permission(
-        request.user, "status", "view"
-    )
+        if not check_model_permission(
+            request.user, "status", "view"
+        ):
+            return Response(
+            {"error": "You do not have permission to view statuses."},
+            status=status.HTTP_403_FORBIDDEN
+        )
         status_obj = self.get_object()
-
         response = self.check_status_permission(
             request, status_obj, "retrieve"
         )
-
         if response:
             return response
-
         return super().retrieve(request, *args, **kwargs)
 
     # PUT
     def update(self, request, *args, **kwargs):
-        check_model_permission(
+        if not check_model_permission(
         request.user, "status", "update"
-    )
+    ):
+            return Response(
+            {"error": "You do not have permission to update statuses."},
+            status=status.HTTP_403_FORBIDDEN
+        )
         status_obj = self.get_object()
-
         response = self.check_status_permission(
             request, status_obj, "update"
         )
@@ -5401,15 +5845,17 @@ class StatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # PATCH
     def partial_update(self, request, *args, **kwargs):
-        check_model_permission(
+        if not check_model_permission(
         request.user, "status", "update"
-    )
+    ):
+            return Response(
+            {"error": "You do not have permission to update statuses."},
+            status=status.HTTP_403_FORBIDDEN
+        )
         status_obj = self.get_object()
-
         response = self.check_status_permission(
             request, status_obj, "update"
         )
-
         if response:
             return response
 
@@ -5417,15 +5863,17 @@ class StatusDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # DELETE
     def destroy(self, request, *args, **kwargs):
-        check_model_permission(
+        if not check_model_permission(
         request.user, "status", "delete"
-    )
+    ):
+            return Response(
+            {"error": "You do not have permission to delete statuses."},
+            status=status.HTTP_403_FORBIDDEN
+        )
         status_obj = self.get_object()
-
         response = self.check_status_permission(
             request, status_obj, "delete"
         )
-
         if response:
             return response
 
@@ -5436,8 +5884,8 @@ class StatusDetailView(generics.RetrieveUpdateDestroyAPIView):
             status=status.HTTP_200_OK
         )
 
-    def perform_update(self, serializer):
-        serializer.save(modified_by=self.request.user)
+    # def perform_update(self, serializer):
+    #     serializer.save(modified_by=self.request.user)
 
 
 class MetaDataAPI(APIView):
@@ -5479,382 +5927,67 @@ class MetaDataAPI(APIView):
             response_data[key] = {"name": title,"total_count": len(items), "items": items, }       
         return Response(response_data)
 
-
-
-class RolePermissionsAPIView(APIView):
+class AllPermissionsAPIView(APIView):
     permission_classes = [IsAuthenticated]
-    def check_admin_permission(self, user):
-        if get_user_role(user) not in FULL_ACCESS_ROLES:
-            raise PermissionDenied(
-                "Only Admin and SuperAdmin can manage role permissions."
-            )
-    def get_profile(self, profile_id):
-        try:
-            return Profile.objects.filter(id=int(profile_id)).first()
-        except (TypeError, ValueError):
-            return None
-
-    def get_role_group(self, profile):
-        return Group.objects.filter(
-            name__iexact=profile.name.strip()
-        ).first()
-
-    # Validate nested dictionary or permission-key list
-    def validate_permissions(self, permission_data):
-        permission_keys = []
-
-        if isinstance(permission_data, dict):
-            for model, actions in permission_data.items():
-
-                if model not in AVAILABLE_PERMISSIONS:
-                    return None, f"Invalid model: {model}"
-
-                if not isinstance(actions, dict):
-                    return None, (
-                        f"Permissions for {model} must be an object."
-                    )
-                for action, allowed in actions.items():
-                    if action not in AVAILABLE_PERMISSIONS[model]:
-                        return None, (
-                            f"Invalid action: {model}.{action}"
-                        )
-                    if not isinstance(allowed, bool):
-                        return None, (
-                            f"{model}.{action} must be true or false."
-                        )
-                    if allowed:
-                        permission_keys.append(f"{model}.{action}")
-
-        elif isinstance(permission_data, list):
-            if not all(
-                isinstance(key, str) for key in permission_data
-            ):
-                return None, "Every permission must be a string."
-
-            if len(permission_data) != len(set(permission_data)):
-                return None, "Duplicate permissions are not allowed."
-
-            permission_keys = permission_data
-
-        else:
-            return None, "Permissions must be an object or a list."
-
-        permission_objects = []
-        for key in permission_keys:
-            parts = key.split(".")
-            if len(parts) != 2:
-                return None, f"Invalid permission format: {key}"
-
-            model, action = parts
-            if (
-                model not in AVAILABLE_PERMISSIONS
-                or action not in AVAILABLE_PERMISSIONS[model]
-            ):
-                return None, f"Invalid permission: {key}"
-
-            permission = get_permission_object(model, action)
-            if not permission:
-                return None, f"Invalid permission: {key}"
-
-            permission_objects.append(permission)
-        return permission_objects, None
-
-    def get_role_response(self, profile, group):
-        return {
-            "role": profile.name.strip().casefold(),
-            "permissions": get_group_permissions(group)
-        }
-
-    # GET: All roles or one role
     def get(self, request):
-        self.check_admin_permission(request.user)
-        profile_search = request.query_params.get("profile")
-        # if profile_search:
-        if profile_search is not None:
-            profile_search = profile_search.strip()
-
-            if profile_search.isdigit():
-                profile = Profile.objects.filter(
-                    id=int(profile_search)
-                ).first()
-            else:
-                profile = Profile.objects.filter(
-                    name__iexact=profile_search
-                ).first()
-
-        # profile_id = request.query_params.get("profile_id")
-
-        # if profile_id:
-        #     if not profile_id.isdigit():
-        #         return Response(
-        #             {"error": "Invalid profile_id."},
-        #             status=status.HTTP_400_BAD_REQUEST
-        #         )
-
-        #     profile = self.get_profile(profile_id)
-
-            if not profile:
-                return Response(
-                    {"error": "Profile not found."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-
-            group = self.get_role_group(profile)
-
-            return Response(
-                self.get_role_response(profile, group),
-                status=status.HTTP_200_OK
-            )
-
-        roles = []
-        priority_roles = [
-            "superadmin",
-            "admin",
-            "manager",
-            "teamleader",
-            "developer",
-            "client",
-        ]
-
-        profiles = list(Profile.objects.all())
-
-        profiles.sort(
-            key=lambda profile: (
-                priority_roles.index(
-                    profile.name.strip().casefold().replace(" ", "")
-                )
-                if profile.name.strip().casefold().replace(" ", "") in priority_roles
-                else len(priority_roles),
-                profile.id
-            )
+        # Fetch actual Django permissions
+        permissions = Permission.objects.filter(
+            content_type__app_label='users'
+        ).select_related(
+            'content_type'
+        ).order_by(
+            'content_type__model',
+            'codename'
         )
+        action_mapping = {
+            'add_': 'create',
+            'change_': 'update',
+            'delete_': 'delete',
+            'view_': 'view',
+        }
+        model_data = {}
+        for permission in permissions:
+            model_name = permission.content_type.model
+            action = 'custom'
+            for prefix, action_name in action_mapping.items():
+                if permission.codename.startswith(prefix):
+                    action = action_name
+                    break
 
-        for profile in profiles:
-            group = self.get_role_group(profile)
-
-            roles.append(
-                self.get_role_response(profile, group)
-            )
-
-
-        # for profile in Profile.objects.all().order_by("id"):
-        #     group = self.get_role_group(profile)
-
-        #     roles.append(
-        #         self.get_role_response(profile, group)
-        #     )
-
-        return Response(
-            {"roles": roles},
-            status=status.HTTP_200_OK
-        )
-
-    # POST: Create/assign permissions for a role
-    def post(self, request):
-        self.check_admin_permission(request.user)
-
-        profile_id = request.data.get("profile_id")
-        permission_data = request.data.get("permissions")
-
-        if profile_id is None or permission_data is None:
-            return Response(
-                {"error": "profile_id and permissions are required."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        profile = self.get_profile(profile_id)
-
-        if not profile:
-            return Response(
-                {"error": "Profile not found."},
-                status=status.HTTP_404_NOT_FOUND
-            )
-
-        permission_objects, error = self.validate_permissions(
-            permission_data
-        )
-
-        if error:
-            return Response(
-                {"error": error},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        with transaction.atomic():
-            group, created = Group.objects.get_or_create(
-                name=profile.name.strip()
-            )
-
-            group.permissions.set(permission_objects)
-
+            if model_name not in model_data:
+                model_data[model_name] = []
+                #    { 'model': model_name,
+                #     'permissions': []
+                # }
+            model_data[model_name].append({
+                # 'id': permission.id,
+                # 'codename': permission.codename,
+                # 'name': permission.name,
+                # 'action': action
+                
+                'id': permission.id,
+                'name': permission.name,
+                'codename': permission.codename,
+                'content_type_id': permission.content_type_id,
+            
+            })
+        data = dict(sorted(model_data.items()))
+        # data = sorted(
+        #     model_data.values(),
+        #     key=lambda item: item['model']
+        # )
         return Response(
             {
-                "message": "Role permissions assigned successfully.",
-                **self.get_role_response(profile, group)
-            },
-            status=status.HTTP_201_CREATED
-        )
-
-    # PUT: Replace all permissions of a role
-    def put(self, request):
-        self.check_admin_permission(request.user)
-
-        profile_id = request.data.get("profile_id")
-        permission_data = request.data.get("permissions")
-
-        if profile_id is None or permission_data is None:
-            return Response(
-                {"error": "profile_id and permissions are required."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        profile = self.get_profile(profile_id)
-
-        if not profile:
-            return Response(
-                {"error": "Profile not found."},
-                status=status.HTTP_404_NOT_FOUND
-            )
-
-        permission_objects, error = self.validate_permissions(
-            permission_data
-        )
-
-        if error:
-            return Response(
-                {"error": error},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        with transaction.atomic():
-            group, created = Group.objects.get_or_create(
-                name=profile.name.strip()
-            )
-
-            group.permissions.set(permission_objects)
-
-        return Response(
-            {
-                "message": "Role permissions replaced successfully.",
-                **self.get_role_response(profile, group)
+                # 'success': True,
+                # 'message': 'Permissions fetched successfully.',
+                'data': data
             },
             status=status.HTTP_200_OK
         )
 
-    # PATCH: Add or remove selected permissions
-    def patch(self, request):
-        self.check_admin_permission(request.user)
 
-        profile_id = request.data.get("profile_id")
 
-        if profile_id is None:
-            return Response(
-                {"error": "profile_id is required."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
 
-        profile = self.get_profile(profile_id)
-
-        if not profile:
-            return Response(
-                {"error": "Profile not found."},
-                status=status.HTTP_404_NOT_FOUND
-            )
-
-        add_permissions = request.data.get("add_permissions", [])
-        remove_permissions = request.data.get("remove_permissions", [])
-
-        if (
-            not isinstance(add_permissions, list)
-            or not isinstance(remove_permissions, list)
-        ):
-            return Response(
-                {
-                    "error": (
-                        "add_permissions and remove_permissions "
-                        "must be lists."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if not add_permissions and not remove_permissions:
-            return Response(
-                {
-                    "error": (
-                        "Provide add_permissions or remove_permissions."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if (
-            not all(isinstance(key, str) for key in add_permissions)
-            or not all(isinstance(key, str) for key in remove_permissions)
-        ):
-            return Response(
-                {"error": "Every permission must be a string."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if len(add_permissions) != len(set(add_permissions)):
-            return Response(
-                {"error": "Duplicate add_permissions are not allowed."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if len(remove_permissions) != len(set(remove_permissions)):
-            return Response(
-                {"error": "Duplicate remove_permissions are not allowed."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if set(add_permissions) & set(remove_permissions):
-            return Response(
-                {
-                    "error": (
-                        "A permission cannot be added and removed together."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        add_objects, error = self.validate_permissions(add_permissions)
-
-        if error:
-            return Response(
-                {"error": error},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        remove_objects, error = self.validate_permissions(
-            remove_permissions
-        )
-
-        if error:
-            return Response(
-                {"error": error},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        with transaction.atomic():
-            group, created = Group.objects.get_or_create(
-                name=profile.name.strip()
-            )
-
-            if add_objects:
-                group.permissions.add(*add_objects)
-
-            if remove_objects:
-                group.permissions.remove(*remove_objects)
-
-        return Response(
-            {
-                "message": "Role permissions updated successfully.",
-                **self.get_role_response(profile, group)
-            },
-            status=status.HTTP_200_OK
-        )
 
 
 

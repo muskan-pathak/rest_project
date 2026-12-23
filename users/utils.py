@@ -9,6 +9,9 @@ import logging
 from .models import User,ProjectMapping,ProjectTask, ProjectSubTask
 from django.db.models import Q
 from django.utils.dateparse import parse_date
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
+from django.apps import apps
 
 def generate_and_send_otp(user, subject, message_prefix):
     otp = f"{secrets.randbelow(900000) + 100000}"
@@ -116,16 +119,7 @@ def can_delete_project(user, project):
     # Other roles cannot delete projects
     return False
 
-# def can_update_project(user, project):
-#     profile_name = (
-#         user.profile.name.strip().casefold()
-#         if user.profile else ""
-#     )
-#     if profile_name in ['super admin', 'admin']:
-#         return True
-#     if profile_name == 'manager':
-#         return project.manager_id == user.id
-#     return False
+
 
 def send_team_leader_project_email(mapping_id, manager_id):
     try:
@@ -436,99 +430,9 @@ def get_accessible_subtasks(user, queryset):
     return queryset.none()
 
 
-# def has_modify_subtask_permission(self, user, subtask, data):
-#     profile_name = self.get_profile_name(user)
-#     allowed_fields = {'description', 'status'}
-#     requested_fields = set(data.keys())
-#     # Super Admin: All fields update
-#     if profile_name == 'superadmin':
-#         return True
-#     # Admin
-#     if profile_name == 'admin':
-#         creator_profile = (
-#             self.get_profile_name(subtask.created_by)
-#             if subtask.created_by else ""
-#         )
-
-#         # Super Admin-created SubTask: No permission
-#         if creator_profile == 'superadmin':
-#             return False
-
-#         # Other-created SubTask: All fields
-#         return True
-
-#     # Manager
-#     if profile_name == 'manager':
-
-#         # Manager must be assigned to the parent Task's Project
-#         if subtask.task.project.manager_id != user.id:
-#             return False
-
-#         # Manager-created SubTask: All fields
-#         if subtask.created_by_id == user.id:
-#             return True
-
-#         # Other-created SubTask: Only description and status
-#         return requested_fields.issubset(allowed_fields)
-
-#     # Team Leader: Own-created SubTask only
-#     if profile_name == 'teamleader':
-#         return subtask.created_by_id == user.id
-
-#     # Developer: Assigned SubTask only, status only
-#     if profile_name == 'developer':
-#         return (
-#             subtask.assign_to_id == user.id
-#             and requested_fields.issubset({'status'})
-#         )
-
-#     # Client, HR and other profiles
-#     return False
-
-
-# def has_delete_subtask_permission(self, user, subtask):
-#     profile_name = self.get_profile_name(user)
-#     # Super Admin: Can delete all SubTasks
-#     if profile_name == 'superadmin':
-#         return True
-#     # Admin: Cannot delete Super Admin-created SubTasks
-#     if profile_name == 'admin':
-#         creator_profile = (
-#             self.get_profile_name(subtask.created_by)
-#             if subtask.created_by else ""
-#         )
-#         return creator_profile != 'superadmin'
-#     # Manager
-#     if profile_name == 'manager':
-#         # Manager can delete own-created SubTasks
-#         if subtask.created_by_id == user.id:
-#             return True
-#         # Manager can delete Team Leader-created SubTasks
-#         # only if assigned as Manager of the parent Project
-#         creator_profile = (
-#             self.get_profile_name(subtask.created_by)
-#             if subtask.created_by else ""
-#         )
-
-#         if (
-#             creator_profile == 'teamleader'
-#             and subtask.task.project.manager_id == user.id
-#         ):
-#             return True
-
-#         return False
-
-#     # Team Leader: Only own-created SubTasks
-#     if profile_name == 'teamleader':
-#         return subtask.created_by_id == user.id
-
-#     # Developer, Client, HR and others cannot delete
-#     return False
-
 
 def get_profile_name(user):
     profile = getattr(user, 'profile', None)
-
     return (
         profile.name.strip().casefold().replace(" ", "")
         if profile else ""
@@ -668,6 +572,128 @@ def clear_teamleader_assignments(mapping, teamleader_ids):
 
     mapping.assign_by = assign_by
     mapping.save(update_fields=["assign_by"])
+
+
+# Dynamic permission helpers
+
+def normalize_profile_name(user):
+    profile = getattr(user, "profile", None)
+    if not profile:
+        return ""
+    return (
+        profile.name.strip()
+        .casefold()
+        .replace(" ", "")
+    )
+
+
+def is_super_admin_user(user):
+    return normalize_profile_name(user) == "superadmin"
+
+
+def is_admin_user(user):
+    return normalize_profile_name(user) == "admin"
+
+
+def get_permission_codename(action):
+    
+    # API action ko Django permission codename se map karta hai.
+    
+    action_mapping = {
+        "view": "view",
+        "create": "add",
+        "add": "add",
+        "update": "change",
+        "partial_update": "change",
+        "change": "change",
+        "delete": "delete",
+        "mass_update": "mass_update",
+        "mass_delete": "mass_delete",
+    }
+
+    return action_mapping.get(action)
+
+
+def get_model_permission(model_name, action):
+    
+    # Model aur action ke basis par Django Permission object return karta hai.
+    codename_action = get_permission_codename(action)
+    if not codename_action:
+        return None
+    try:
+        model = apps.get_model("users", model_name)
+    except LookupError:
+        return None
+
+    content_type = ContentType.objects.get_for_model(model)
+    codename = f"{codename_action}_{model._meta.model_name}"
+    return Permission.objects.filter(
+        content_type=content_type,
+        codename=codename
+    ).first()
+
+
+def has_model_permission(user, model_name, action): 
+    # User ke Profile ke through model permission check karta hai.
+    if not user or not user.is_authenticated:
+        return False
+    # Super Admin gets unrestricted permission access.
+    if is_super_admin_user(user):
+        return True
+
+    profile = getattr(user, "profile", None)
+    if not profile:
+        return False
+
+    permission = get_model_permission(model_name, action)
+    if not permission:
+        return False
+
+    return profile.permissions.filter(
+        id=permission.id
+    ).exists()
+
+
+def check_model_permission(user, model_name, action):  
+    # Permission check ka reusable wrapper.
+    return has_model_permission(
+        user=user,
+        model_name=model_name,
+        action=action
+    )
+
+def get_profile_permissions(profile):  
+    # Profile ke assigned Django permissions return karta hai.
+    return profile.permissions.select_related(
+        "content_type"
+    ).order_by(
+        "content_type__model",
+        "codename"
+    )
+def validate_permission_ids(permission_ids):
+    # Permission IDs validate karta hai.
+    # Duplicate aur invalid IDs reject karta hai.
+    if not isinstance(permission_ids, list):
+        raise ValueError("Permissions must be provided as a list.")
+
+    if len(permission_ids) != len(set(permission_ids)):
+        raise ValueError("Duplicate permission IDs are not allowed.")
+
+    if any(
+        isinstance(permission_id, bool)
+        or not isinstance(permission_id, int)
+        for permission_id in permission_ids
+    ):
+        raise ValueError("Permission IDs must be integers.")
+
+    permissions = Permission.objects.filter(
+        id__in=permission_ids
+    )
+    if permissions.count() != len(permission_ids):
+        raise ValueError("One or more permission IDs are invalid.")
+
+    return permissions
+
   
 
 

@@ -1,6 +1,6 @@
 from django.db import models
 from django.conf import settings
-from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.models import AbstractUser,Permission
 
 class BaseModel(models.Model):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,
@@ -165,6 +165,12 @@ class ContactInfo(BaseModel):
 class Profile(BaseModel):
     name = models.CharField(max_length=100, unique=True)
     is_default = models.BooleanField(default=False)
+    permissions = models.ManyToManyField(
+        Permission,
+        blank=True,
+        related_name="profiles"
+    )
+    permissions_configured = models.BooleanField(default=False)
     # Dynamic permissions
     # permissions = models.JSONField(default=list, blank=True)
     class Meta:
