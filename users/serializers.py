@@ -371,9 +371,7 @@ class UserSerializer(serializers.ModelSerializer):
         
         # CREATE USER
         if not self.instance:
-
             request = self.context.get('request')
-
             if not request:
                 raise serializers.ValidationError({
                     'profile': 'Request context is required.'
@@ -385,7 +383,6 @@ class UserSerializer(serializers.ModelSerializer):
                 .replace(" ", "")
                 if request.user.profile else ""
             )
-
             selected_profile = attrs.get('profile')
 
             if not selected_profile:
@@ -425,7 +422,7 @@ class UserSerializer(serializers.ModelSerializer):
                 if logged_in_profile not in ['admin', 'superadmin']:
                     raise serializers.ValidationError({
                         'profile_permissions': (
-                            'Only Admin or Super Admin can assign '
+                            'Only admin Super Admin can assign '
                             'profile permissions.'
                         )
                     })

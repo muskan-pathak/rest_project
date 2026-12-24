@@ -22,11 +22,6 @@ from django.utils.dateparse import parse_date
 from django.db.models import ProtectedError
 from django.contrib.auth.models import Permission
 
-
-
-
-
-
 def get_accessible_projects(user, queryset):
     profile_name = (
         user.profile.name.strip().casefold()
@@ -5927,6 +5922,100 @@ class MetaDataAPI(APIView):
             response_data[key] = {"name": title,"total_count": len(items), "items": items, }       
         return Response(response_data)
 
+class AllPermissionsAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request):
+        # Fetch actual Django permissions
+        permissions = Permission.objects.filter(
+            content_type__app_label='users'
+        ).select_related(
+            'content_type'
+        ).order_by(
+            'content_type__model',
+            'codename'
+        )
+        action_mapping = {
+            'add_': 'create',
+            'change_': 'update',
+            'delete_': 'delete',
+            'view_': 'view',
+        }
+        hidden_models = {
+            'projectattachment',
+            'projecttype',
+            'projectstatus',
+            'taskstatus',
+            'status',
+            'communication',
+            'contactinfo',
+            'useraddress',
+        }
+        model_data = {}
+        for permission in permissions:
+            model_name = permission.content_type.model
+            if model_name in hidden_models:
+                continue
+            action = 'custom'
+            for prefix, action_name in action_mapping.items():
+                if permission.codename.startswith(prefix):
+                    action = action_name
+                    break
+
+            if model_name not in model_data:
+                model_data[model_name] = []
+                #    { 'model': model_name,
+                #     'permissions': []
+                # }
+            model_data[model_name].append({
+                # 'id': permission.id,
+                # 'codename': permission.codename,
+                # 'name': permission.name,
+                # 'action': action
+                
+                'id': permission.id,
+                'label': permission.name,
+                'codename': permission.codename,
+                # 'content_type_id': permission.content_type_id,
+            
+            })
+        # data = dict(sorted(model_data.items()))
+                # Custom model order
+        model_order = [
+            'user',
+            'profile',
+            'client',
+            'project',
+            'projecttask',
+            'taskcomment',
+            'projectsubtask',
+        ]
+
+        # First show models in custom order
+        data = {}
+
+        for model_name in model_order:
+            if model_name in model_data:
+                data[model_name] = model_data[model_name]
+
+        # Remaining models will come alphabetically
+        remaining_models = sorted(
+            set(model_data.keys()) - set(model_order)
+        )
+
+        for model_name in remaining_models:
+            data[model_name] = model_data[model_name]
+        # data = sorted(
+        #     model_data.values(),
+        #     key=lambda item: item['model']
+        # )
+        return Response(
+            {
+                # 'success': True,
+                # 'message': 'Permissions fetched successfully.',
+                'data': data
+            },
+            status=status.HTTP_200_OK
+        )
 
 
 

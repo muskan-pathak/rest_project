@@ -632,26 +632,67 @@ def get_model_permission(model_name, action):
         codename=codename
     ).first()
 
-
-def has_model_permission(user, model_name, action): 
-    # User ke Profile ke through model permission check karta hai.
+def has_model_permission(user, model_name, action):
     if not user or not user.is_authenticated:
         return False
-    # Super Admin gets unrestricted permission access.
     if is_super_admin_user(user):
         return True
-
     profile = getattr(user, "profile", None)
     if not profile:
         return False
-
+    # Parent-child permission mapping
+    parent_mapping = {
+        'contactinfo': ['user'],
+        'useraddress': ['user'],
+        'projectattachment': ['project'],
+        'projecttype': ['project'],
+        'projectstatus': ['project'],
+        'taskstatus': ['projecttask'],
+        'status': [
+            'project',
+            'projecttask',
+            'projectsubtask',
+        ],
+    }
+    # First check direct permission
     permission = get_model_permission(model_name, action)
-    if not permission:
-        return False
-
-    return profile.permissions.filter(
+    if permission and profile.permissions.filter(
         id=permission.id
-    ).exists()
+    ).exists():
+        return True
+    # Check parent permission
+    parent_models = parent_mapping.get(model_name, [])
+    for parent_model in parent_models:
+        parent_permission = get_model_permission(
+            parent_model,
+            action
+        )
+        if parent_permission and profile.permissions.filter(
+            id=parent_permission.id
+        ).exists():
+            return True
+    return False
+
+
+# def has_model_permission(user, model_name, action): 
+#     # User ke Profile ke through model permission check karta hai.
+#     if not user or not user.is_authenticated:
+#         return False
+#     # Super Admin gets unrestricted permission access.
+#     if is_super_admin_user(user):
+#         return True
+
+#     profile = getattr(user, "profile", None)
+#     if not profile:
+#         return False
+
+#     permission = get_model_permission(model_name, action)
+#     if not permission:
+#         return False
+
+#     return profile.permissions.filter(
+#         id=permission.id
+#     ).exists()
 
 
 def check_model_permission(user, model_name, action):  
